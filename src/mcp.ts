@@ -6,6 +6,7 @@ import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
 import { unlockedStub } from './auth.js';
 import { toJid } from './phone.js';
+import { FAILURE_HINT } from './pull-outcome.js';
 
 const STALE_MS = 10 * 60_000;
 
@@ -321,8 +322,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       }
       if (!i.paired) return text(`Not linked. The owner needs to scan a QR code at ${origin}/setup.${i.messages ? ` The ${i.messages} messages already stored are kept.` : ''}`);
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
+      const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${FAILURE_HINT}` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
-      return text(`Linked. Last pull ${last}. Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
     },
   );
 
@@ -331,7 +333,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     {
       description:
         'Unlink the current WhatsApp session and start over. Stored messages are kept. The owner must then open the returned URL and scan a QR code with their phone, which an agent cannot do for them. ' +
-        'Use when link_status says not linked, or the session is broken, or the owner asks to relink or re-import history.',
+        'Use when link_status says not linked, or the owner asks to relink or re-import history.',
       inputSchema: {},
       annotations: { destructiveHint: true },
     },
@@ -351,6 +353,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       if (!(await wa.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
       const r = await wa.pull();
       const c = await wa.counts();
+      if (r.failed) return { ...text(`Sync failed (${r.reason}). ${FAILURE_HINT} Store holds ${c.messages} messages across ${c.chats} chats.`), isError: true };
       return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
     },
   );

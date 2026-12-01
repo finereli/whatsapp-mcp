@@ -24,12 +24,14 @@ import { downloadMedia } from './media.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
 import { Vault } from './vault.js';
 import { limitsOf, verdict } from './limits.js';
+import { VERSION_REFUSED, useLiveVersion, waVersion } from './wa-version.js';
+import { FAILURE_HINT, RETRY_MS, pullFailed, type PullFailure } from './pull-outcome.js';
 import { contactText, xHandle } from './ui.js';
 import type { AccountRecord } from './vault.js';
 import type { Env } from './index.js';
 
 type Phase = 'idle' | 'connecting' | 'qr' | 'syncing';
-export interface SessionResult { reason: string; added: number; ms: number }
+export interface SessionResult { reason: string; added: number; ms: number; failed: boolean }
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
@@ -226,17 +228,26 @@ export class WhatsAppStore extends DurableObject<Env> {
       }
     }
     this.auth.clear();
-    this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'last_pull'`);
+    this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('last_pull', 'pull_failed')`);
   }
 
   private async unlinkOnServer() {
-    const sock = makeWASocket({ auth: this.auth.state, logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
+    try {
+      await this.unlinkOnce();
+    } catch (e) {
+      if ((e as any)?.code !== VERSION_REFUSED || !(await useLiveVersion())) throw e;
+      await this.unlinkOnce();
+    }
+  }
+
+  private async unlinkOnce() {
+    const sock = makeWASocket({ ...waVersion(), auth: this.auth.state, logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
     try {
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(() => reject(new Error('timed out connecting')), 20_000);
         sock.ev.on('connection.update', (u) => {
           if (u.connection === 'open') { clearTimeout(t); resolve(); }
-          if (u.connection === 'close') { clearTimeout(t); reject(new Error('closed before open')); }
+          if (u.connection === 'close') { clearTimeout(t); reject(Object.assign(new Error('closed before open'), { code: (u.lastDisconnect?.error as any)?.output?.statusCode })); }
         });
       });
       await sock.logout();
@@ -254,11 +265,17 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), failure: this.lastFailure(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
   lastPull(): number {
     return Number(this.store.getMeta('last_pull') ?? 0);
+  }
+
+  /** The last pull, if it failed. A pull that works clears it. */
+  private lastFailure(): PullFailure | null {
+    const v = this.meta('pull_failed');
+    return v ? JSON.parse(v) : null;
   }
 
   /** Where this account stands against the size limits, for the pages and the agent to explain. */
@@ -308,7 +325,11 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** Pull if the store is older than maxAgeMs. Returns null if it was fresh enough. */
   async pullIfStale(maxAgeMs: number): Promise<SessionResult | null> {
     if (Date.now() - this.lastPull() < maxAgeMs) return null;
-    return this.pull();
+    const f = this.lastFailure();
+    if (f && !this.session && Date.now() - f.at < RETRY_MS) throw new Error(`${f.reason}. ${FAILURE_HINT}`);
+    const r = await this.pull();
+    if (r.failed) throw new Error(`${r.reason}. ${FAILURE_HINT}`);
+    return r;
   }
 
   /** What is safe to show without a key: the state of the session and its log. Never message content. */
@@ -452,6 +473,8 @@ export class WhatsAppStore extends DurableObject<Env> {
       let lastActivity = Date.now();
       let backlogDelivered = false;
       let restarts = 0;
+      let opened = false;
+      let triedLive = false;
       const touch = () => { lastActivity = Date.now(); };
       const baseCount = this.store.counts().messages;
       const limits = limitsOf(this.env);
@@ -479,10 +502,17 @@ export class WhatsAppStore extends DurableObject<Env> {
         this.phase = 'idle';
         this.qr = null;
         this.pairingCode = null;
-        if (this.auth.isPaired() && reason !== 'logged_out') this.store.setMeta('last_pull', String(Date.now()));
+        const failed = pullFailed(reason, opened);
+        if (this.auth.isPaired() && reason !== 'logged_out') {
+          if (failed) this.setMeta('pull_failed', JSON.stringify({ reason, at: Date.now() } satisfies PullFailure));
+          else {
+            this.store.setMeta('last_pull', String(Date.now()));
+            if (this.lastFailure()) this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'pull_failed'`);
+          }
+        }
         this.note(`session end: ${reason}, +${this.sessionAdded} messages`);
         console.log(JSON.stringify({ pull: { reason, pairing: opts.pairing, ms: Date.now() - started, added: this.sessionAdded, writes: this.writes.take() } }));
-        resolve({ reason, added: this.sessionAdded, ms: Date.now() - started });
+        resolve({ reason, added: this.sessionAdded, ms: Date.now() - started, failed });
       };
 
       const connect = () => {
@@ -490,6 +520,7 @@ export class WhatsAppStore extends DurableObject<Env> {
       };
       const open = () => {
         const sock = makeWASocket({
+          ...waVersion(),
           auth: this.auth.state,
           logger: silent((lvl, a) => this.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
           syncFullHistory: true,
@@ -511,6 +542,7 @@ export class WhatsAppStore extends DurableObject<Env> {
               if (u.connection === 'open') {
                 this.qr = null;
                 this.phase = 'syncing';
+                opened = true;
                 this.note('open');
                 // group names only come from an explicit fetch
                 sock.groupFetchAllParticipating()
@@ -525,6 +557,13 @@ export class WhatsAppStore extends DurableObject<Env> {
                   await finish('logged_out');
                 } else if (code === DisconnectReason.connectionReplaced) {
                   await finish('replaced');
+                } else if (code === VERSION_REFUSED) {
+                  // reconnecting with the same version gets the same answer
+                  this.sock = null;
+                  const switched = !triedLive && (await useLiveVersion());
+                  triedLive = true;
+                  if (switched && !done) { this.note(`version refused, trying ${waVersion().version?.join('.')}`); connect(); }
+                  else await finish(`closed_${code}`);
                 } else if (!done && restarts++ < 8) {
                   // 515 restartRequired follows every successful pairing; reconnect with the new creds
                   this.sock = null;

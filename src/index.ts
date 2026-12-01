@@ -14,6 +14,7 @@ import { handleMcp } from './mcp.js';
 import { consentPage, fullPage, loginPage, messagePage, pairPage, waitlistDonePage, waitlistErrorPage } from './pages.js';
 import { limitsOf } from './limits.js';
 import { notify } from './notify.js';
+import { CANARY_CRON, check, runCanary } from './canary.js';
 import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
 import { llmsTxt } from './landing.js';
@@ -249,6 +250,13 @@ const ownerHandler = {
         if (email && request.method === 'POST') return json({ removed: await registry.unlist(email.toLowerCase()) });
         return json(await registry.waitlist());
       }
+      // run the hourly check now; &email=1 sends a test email as well, to see that alerts arrive
+      if (url.searchParams.get('u') === 'canary' && request.method === 'POST') {
+        const email = url.searchParams.get('email') === '1'
+          ? await notify(env, 'whatsapp-mcp: test alert', 'You asked for a test. Nothing is wrong.')
+          : null;
+        return json({ ...(await check()), email });
+      }
       return json(await accountStub(env, url.searchParams.get('u') ?? 'owner').debug());
     }
 
@@ -279,10 +287,12 @@ export default {
     return oauth.fetch(request, env, ctx);
   },
   /**
+   * On CANARY_CRON, check that WhatsApp still lets this server in (see canary.ts).
    * Once a day, write the seat and waitlist counts, and yesterday's signups and deletions, to the log, where the operator (or their agent, through
    * Cloudflare's API) can read them without the PIN. Counts only.
    */
-  async scheduled(_event: ScheduledController, env: Env) {
+  async scheduled(event: ScheduledController, env: Env) {
+    if (event.cron === CANARY_CRON) return runCanary(env);
     if (serverMode(env) !== 'multi') return;
     const registry = seatRegistry(env);
     const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);

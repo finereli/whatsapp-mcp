@@ -1,5 +1,5 @@
 /**
- * Email the operator about something that needs them: the service filling up, or full. Uses Cloudflare Email
+ * Email the operator about something that needs them: the service filling up, or full, or cut off from WhatsApp. Uses Cloudflare Email
  * Routing's send_email binding, which can only send to addresses verified in the account, so it can't be
  * turned into a way to email strangers. Nothing about a user goes in a message except counts. Failing to
  * notify never fails the thing that triggered it.
@@ -15,8 +15,9 @@ export interface NotifyEnv {
   ALERT_FROM?: string;
 }
 
-export async function notify(env: NotifyEnv, title: string, message: string) {
-  if (!env.ALERT_EMAIL || !env.ALERT_FROM || !env.ALERT_TO) return;
+/** True if the email was handed over. */
+export async function notify(env: NotifyEnv, title: string, message: string): Promise<boolean> {
+  if (!env.ALERT_EMAIL || !env.ALERT_FROM || !env.ALERT_TO) return false;
   try {
     const raw = [
       `From: whatsapp-mcp <${env.ALERT_FROM}>`,
@@ -30,7 +31,9 @@ export async function notify(env: NotifyEnv, title: string, message: string) {
       message,
     ].join('\r\n');
     await env.ALERT_EMAIL.send(new EmailMessage(env.ALERT_FROM, env.ALERT_TO, raw));
+    return true;
   } catch (e) {
     console.error('notify failed', e);
+    return false;
   }
 }

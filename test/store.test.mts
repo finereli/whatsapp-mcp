@@ -5,6 +5,8 @@ import { sqliteAuthState } from '../src/auth-state.ts';
 import { decryptMedia } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
 import { limitsOf, verdict } from '../src/limits.ts';
+import { pullFailed } from '../src/pull-outcome.ts';
+import { decide } from '../src/canary-state.ts';
 import { createAccount, KDF_ITERATIONS, KEY_STRETCH, newToken, PBKDF2_PASS, openAccount, rewrap, tokenId, unwrapForToken, Vault, wrapForToken } from '../src/vault.ts';
 
 // ---------- a SqlStorage lookalike ----------
@@ -28,6 +30,20 @@ function makeSql() {
 let failed = 0;
 const check = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' -> ' + JSON.stringify(detail)}`); if (!ok) failed++; };
 const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
+
+// ---------- pull outcome and the hourly check ----------
+
+check('a refused connection is a failed pull', pullFailed('closed_405', false) && pullFailed('error', false));
+check('never connecting is a failed pull', pullFailed('max_time', false));
+check('a long pull that did connect is not', !pullFailed('max_time', true) && !pullFailed('idle', true));
+const H = 3_600_000;
+check('first run, healthy: no email', decide(null, 'ok', H).alert === null);
+const down = decide(null, 'down', H);
+check('going down: email', down.alert === 'changed');
+check('still down an hour later: no email', decide(down.state, 'down', 2 * H).alert === null);
+check('still down a day later: reminder', decide(down.state, 'down', 25 * H).alert === 'reminder');
+check('degraded to down: email', decide(decide(null, 'degraded', H).state, 'down', 2 * H).alert === 'changed');
+check('recovered: email', decide(down.state, 'ok', 2 * H).alert === 'changed');
 
 // ---------- the vault ----------
 
