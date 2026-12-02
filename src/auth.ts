@@ -64,7 +64,7 @@ export type { Mode } from './limits.js';
 export const NOT_SET_UP = 'This server has no sign-in configured. Its owner needs to set OWNER_PASSWORD (for one person), or OPEN_SIGNUP=true (for many).';
 export const MIN_PASSWORD = 12;
 
-/** One Durable Object per person. In many-user mode it is found by a hash of their Google id, so no email is kept. */
+/** One Durable Object per person. In many-user mode it is found by a hash of their Google id (the email lives in the registry, apart). */
 export const userIdFor = (env: AuthEnv, sub?: string) =>
   isSingleUser(env) ? 'owner' : createHash('sha256').update(`whatsapp-mcp:google:${sub ?? ''}`).digest('hex').slice(0, 32);
 

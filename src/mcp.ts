@@ -67,12 +67,15 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
 
   /** Top up from WhatsApp; never let a failed pull block reading what we already have. */
   const fresh = async (): Promise<string> => {
+    let notice = '';
     try {
       if (!(await wa.isPaired())) return `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n`;
+      const n = await wa.takeNotice(); // once per account; kept even if the refresh below fails
+      if (n) notice = `${n}\n\n`;
       await wa.pullIfStale(STALE_MS);
-      return '';
+      return notice;
     } catch (e: any) {
-      return `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
+      return notice + `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
     }
   };
 

@@ -2,7 +2,8 @@
  * Counts how many accounts exist, so signups can be capped. One object for the whole service, because a
  * counter that two signups can read at once is not a cap. Deleting an account gives its seat back.
  * It also keeps the waitlist: emails of people who wanted in while every seat was taken, and how many accounts
- * were made and deleted each day (counts only, nothing about who).
+ * were made and deleted each day (counts only, nothing about who), and each account's sign-in email, so the operator
+ * can write to people about the service. Emails are kept apart from messages and deleted with the account.
  */
 import { DurableObject } from 'cloudflare:workers';
 
@@ -12,6 +13,7 @@ export class Registry extends DurableObject {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS seats (k TEXT PRIMARY KEY, n INTEGER NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, joined INTEGER NOT NULL DEFAULT 0, left INTEGER NOT NULL DEFAULT 0)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS emails (user TEXT PRIMARY KEY, email TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);
   }
 
   count(): number {
@@ -81,6 +83,25 @@ export class Registry extends DurableObject {
   waitlist(): { email: string; at: string; source: string }[] {
     return this.ctx.storage.sql.exec<{ email: string; at: number; source: string }>(`SELECT email, at, source FROM waitlist ORDER BY at`)
       .toArray().map((r) => ({ email: r.email, at: new Date(r.at).toISOString(), source: r.source }));
+  }
+
+  /** The email an account last signed in with. Written only when it changes, since every write is billed. */
+  remember(user: string, email: string) {
+    const sql = this.ctx.storage.sql;
+    const old = sql.exec<{ email: string }>(`SELECT email FROM emails WHERE user = ?`, user).toArray()[0];
+    if (old?.email === email) return;
+    sql.exec(`INSERT OR REPLACE INTO emails (user, email, at) VALUES (?, ?, ?)`, user, email, Date.now());
+  }
+
+  /** An account was deleted: its email goes with it. */
+  forget(user: string) {
+    this.ctx.storage.sql.exec(`DELETE FROM emails WHERE user = ?`, user);
+  }
+
+  /** Every stored email, newest first, for the operator. */
+  emails(): { email: string; at: string }[] {
+    return this.ctx.storage.sql.exec<{ email: string; at: number }>(`SELECT email, at FROM emails ORDER BY at DESC`)
+      .toArray().map((r) => ({ email: r.email, at: new Date(r.at).toISOString() }));
   }
 
   /** Take someone off the list, e.g. once they've been let in. */

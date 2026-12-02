@@ -181,6 +181,7 @@ const ownerHandler = {
         noteSeats(signupLimit);
         return html(fullPage(signupLimit, contact, person.email), 503);
       }
+      if (person.email) await seatRegistry(env).remember(r.who.userId, person.email.trim().toLowerCase());
       if (r.seats) {
         noteSeats(r.seats.taken);
         await milestone(env, r.seats.taken, r.seats.limit, r.seats.signups);
@@ -207,6 +208,7 @@ const ownerHandler = {
         await wa.destroy();
         if (!single) {
           noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
+          await seatRegistry(env).forget(who.userId);
         }
         // agents that were connected can't reach a store that no longer exists
         for (let cursor: string | undefined; ; ) {
@@ -245,6 +247,7 @@ const ownerHandler = {
       const registry = seatRegistry(env);
       if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
       if (url.searchParams.get('u') === 'signups') return json(await registry.days());
+      if (url.searchParams.get('u') === 'emails') return json(await registry.emails());
       if (url.searchParams.get('u') === 'waitlist') {
         const email = url.searchParams.get('remove');
         if (email && request.method === 'POST') return json({ removed: await registry.unlist(email.toLowerCase()) });

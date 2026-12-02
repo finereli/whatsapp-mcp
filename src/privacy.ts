@@ -56,7 +56,7 @@ ${encryption(false)}
 function hostedPolicy(operator?: string, contact?: string) {
   return `
 <h1>Privacy policy</h1>
-<p class="muted">Last updated November 9, 2026</p>
+<p class="muted">Last updated December 2, 2026</p>
 
 <p>Short version: this service stores your WhatsApp messages encrypted, and shows them only to you and the AI agents you connect. Nothing is sold, shared or used for advertising. The operator could technically read them and does not.</p>
 
@@ -65,7 +65,7 @@ function hostedPolicy(operator?: string, contact?: string) {
 
 <h2>What it reads</h2>
 <p><strong>WhatsApp messages.</strong> You link your phone to the service as a linked device, the way WhatsApp Web works. The service then receives your messages and chat names.</p>
-<p><strong>Your account.</strong> You sign in with Google through a login service. It sees your email and name when you do; this service does not keep them. It keeps an anonymous id made from your Google account id, and a copy of your data key locked by the key the login service gives it.</p>
+<p><strong>Your account.</strong> You sign in with Google through a login service. This service keeps your email address and an anonymous id made from your Google account id. Your email is stored apart from your messages and can't be used to read them. I may email you about the service: changes, problems with your account, or to ask how you use it. I won't sell it or share it. Your messages, names and WhatsApp keys stay encrypted, as described below. Until December 2, 2026 this service didn't keep emails; if you signed up before then, it has yours only once you sign in again.</p>
 <p><strong>The waitlist.</strong> If the service is full and you join the waitlist, it keeps the email you give and when you gave it. The operator uses it to tell you when a spot opens, and may write to you about other ways to get access, such as paid spots. It is not tied to your messages or account. It is deleted when you sign up, and whenever you ask.</p>
 <p><strong>Names.</strong> Your AI agent can save a name for a phone number, for example after finding it in your contacts. The service stores the name and number the agent gives it, next to your messages. It never connects to a contacts service itself.</p>
 
@@ -82,7 +82,7 @@ ${encryption(true)}
 <p>Your chats include things other people wrote to you. They have not agreed to this service handling them. That is a real tradeoff, and it is yours to weigh before you link an account.</p>
 
 <h2>Deleting your data</h2>
-<p>Sign in and choose "Delete my data" on the dashboard. It unlinks WhatsApp and erases your stored messages, names, keys and account. Unlinking alone (the "Unlink and scan again" button) keeps what is stored.</p>
+<p>Sign in and choose "Delete my data" on the dashboard. It unlinks WhatsApp and erases your stored messages, names, keys, email and account. Unlinking alone (the "Unlink and scan again" button) keeps what is stored.</p>
 
 <h2>Questions and changes</h2>
 <p>Questions go in an <a href="${REPO}/issues">issue on GitHub</a>${contact ? `, or to ${xLink(contact)} on X` : ''}. If this policy changes, the new version replaces this page and the date above changes with it.</p>

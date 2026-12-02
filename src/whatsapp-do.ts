@@ -12,6 +12,7 @@
  * with the QR exposed and a longer leash, so the first full history sync lands.
  */
 import { WriteTally, countingSql } from './write-tally.js';
+import { NOTICE } from './notice.js';
 import { liveIntervals } from './polyfills.js';
 import { DurableObject } from 'cloudflare:workers';
 import { makeWASocket, DisconnectReason } from '@whiskeysockets/baileys';
@@ -124,6 +125,15 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   timezone(): string { return this.meta('tz') ?? 'UTC'; }
+
+  /** The operator's current notice, once per account (see notice.ts); null if there is none or it was shown. */
+  takeNotice(now = Date.now()): string | null {
+    if (!NOTICE.text || now > NOTICE.until || this.meta('notice') === NOTICE.id) return null;
+    const created = this.account().record?.created ?? 0;
+    if (!created || created >= NOTICE.accountsBefore) return null;
+    this.setMeta('notice', NOTICE.id);
+    return NOTICE.text;
+  }
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
