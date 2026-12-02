@@ -75,7 +75,7 @@ export function landingPage(origin: string, hosted = false, caps: { signupLimit?
   const mcp = `${origin}/mcp`;
   const claudeCode = `claude mcp add --transport http whatsapp ${mcp}`;
   const subline = hosted
-    ? 'Connect ChatGPT, Claude or Grok to your WhatsApp, for free.'
+    ? 'Connect ChatGPT, Claude or Grok to your WhatsApp, for free. Nothing to install, and nothing left running on your laptop.'
     : 'Connect ChatGPT, Claude or Grok to your WhatsApp. It runs in your own Cloudflare account.';
   const host = new URL(origin).host;
   const pasteMessage = `Set up WhatsApp for me via ${host}. Read ${origin}/llms.txt and walk me through it.`;
@@ -206,7 +206,7 @@ footer p { margin: 0; max-width: none; }
       ${full ? '' : `<a class="button" href="/setup">${hosted ? 'Get started' : 'Link WhatsApp'}</a>`}
       <a class="repo" href="${REPO}" rel="noopener">${githubIcon}<span>Open source on GitHub</span><span class="count" id="stars">${starIcon}<span id="starCount"></span></span></a>
     </div>
-    <p class="muted oss">MIT licensed. ${hosted ? 'Use this one, or run your own copy.' : 'Read it, change it, fork it.'} Built by ${xLink('finereli')}.</p>
+    <p class="muted oss">${hosted ? 'Read-only, encrypted at rest, and open source (MIT). Use this one, or run your own copy on Cloudflare.' : 'MIT licensed. Read it, change it, fork it.'} Built by ${xLink('finereli')}.</p>
 
     <div class="agents" role="group" aria-labelledby="agents-h"${full ? ' hidden' : ''}>
       <h2 id="agents-h">Or have your assistant set it up</h2>
