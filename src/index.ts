@@ -91,7 +91,7 @@ async function completeOauth(env: Env, oauth: unknown, who: Identity) {
 /** For the dashboard: the email on file, '' when there is none, undefined when the server keeps no emails (one person). */
 async function emailOnFile(env: Env, who: Identity): Promise<string | undefined> {
   if (serverMode(env) !== 'multi') return undefined;
-  return (await seatRegistry(env).email(who.userId)) ?? '';
+  try { return (await seatRegistry(env).email(who.userId)) ?? ''; } catch (e) { console.error('email lookup failed', e); return undefined; }
 }
 
 /** Signed in. Remember this browser, then finish the MCP grant if WhatsApp is linked, else go on to pairing. */
@@ -188,7 +188,8 @@ const ownerHandler = {
         noteSeats(signupLimit);
         return html(fullPage(signupLimit, contact, person.email), 503);
       }
-      if (person.email) await seatRegistry(env).remember(r.who.userId, person.email.trim().toLowerCase());
+      // keeping the email is a nicety: it must never stop someone signing in
+      if (person.email) await seatRegistry(env).remember(r.who.userId, person.email.trim().toLowerCase()).catch((e: unknown) => console.error('remember email failed', e));
       if (r.seats) {
         noteSeats(r.seats.taken);
         await milestone(env, r.seats.taken, r.seats.limit, r.seats.signups);
@@ -215,7 +216,7 @@ const ownerHandler = {
         await wa.destroy();
         if (!single) {
           noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
-          await seatRegistry(env).forget(who.userId);
+          await seatRegistry(env).forget(who.userId).catch((e: unknown) => console.error('forget email failed', e));
         }
         // agents that were connected can't reach a store that no longer exists
         for (let cursor: string | undefined; ; ) {
