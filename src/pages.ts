@@ -106,10 +106,11 @@ const pairCss = `
 `;
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
-export function pairPage(token: string, req: string | null) {
+/** `email`: the address on file ('' for none), or undefined where the server keeps no emails (one person). */
+export function pairPage(token: string, req: string | null, email?: string) {
   return page('Link WhatsApp', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
-    script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)};\n${PAIR_JS}`,
+    script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)};\n${PAIR_JS}`,
   });
 }
 
@@ -212,10 +213,12 @@ function doneScreen(s) {
     '<p>In Claude Code, run this, then type <code>/mcp</code> and sign in:</p>' +
     '<div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>' +
     '<p class="muted">Other MCP clients: point them at <code id="url"></code>.</p></div>' +
+    '<div class="section" id="emailbox"></div>' +
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="relink" type="button">Unlink and scan again</button>' +
     '<button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>')) { summarize(s); return; }
   summarize(s);
   el('cmd').textContent = cmd; el('url').textContent = location.origin + '/mcp';
+  showEmail();
   el('copy').onclick = function () {
     var b = el('copy');
     function done(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy'; }, 1800); }
@@ -227,6 +230,19 @@ function doneScreen(s) {
     el('yes').onclick = function () { this.disabled = true; this.textContent = 'Unlinking...'; post('/pair/relink').then(function () { location.reload(); }); };
   };
   wireErase();
+}
+
+function showEmail() {
+  var box = el('emailbox');
+  if (EMAIL === null) { box.remove(); return; }
+  if (EMAIL) {
+    box.innerHTML = '<h2>Updates</h2><p class="muted">News about outages, changes to the service and its terms, and other things I make goes to <strong id="addr"></strong>.</p>';
+    el('addr').textContent = EMAIL;
+  } else {
+    box.innerHTML = '<h2>Updates</h2><p>I don&#39;t have your email, so I can&#39;t tell you when something breaks or changes. ' +
+      'Sign in again and I&#39;ll keep the address your Google account uses. Your linked WhatsApp and stored messages stay as they are.</p>' +
+      '<a class="button" href="/setup?again=1">Sign in again</a>';
+  }
 }
 
 function summarize(s) {

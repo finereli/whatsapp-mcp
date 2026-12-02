@@ -93,6 +93,11 @@ export class Registry extends DurableObject {
     sql.exec(`INSERT OR REPLACE INTO emails (user, email, at) VALUES (?, ?, ?)`, user, email, Date.now());
   }
 
+  /** The email on file for an account, or null if it hasn't signed in since emails were kept. */
+  email(user: string): string | null {
+    return this.ctx.storage.sql.exec<{ email: string }>(`SELECT email FROM emails WHERE user = ?`, user).toArray()[0]?.email ?? null;
+  }
+
   /** An account was deleted: its email goes with it. */
   forget(user: string) {
     this.ctx.storage.sql.exec(`DELETE FROM emails WHERE user = ?`, user);

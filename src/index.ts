@@ -88,8 +88,14 @@ async function completeOauth(env: Env, oauth: unknown, who: Identity) {
   return redirectTo;
 }
 
+/** For the dashboard: the email on file, '' when there is none, undefined when the server keeps no emails (one person). */
+async function emailOnFile(env: Env, who: Identity): Promise<string | undefined> {
+  if (serverMode(env) !== 'multi') return undefined;
+  return (await seatRegistry(env).email(who.userId)) ?? '';
+}
+
 /** Signed in. Remember this browser, then finish the MCP grant if WhatsApp is linked, else go on to pairing. */
-async function proceed(env: Env, pendingId: string, who: Identity): Promise<Response> {
+async function proceed(env: Env, pendingId: string, who: Identity, email?: string | null): Promise<Response> {
   const pending = await takePending(env, pendingId);
   if (!pending) return plain('Sign-in expired', 'Start again from the app that asked.', 400);
   const cookie = await mintSession(env, who, COOKIE_SECONDS);
@@ -102,7 +108,7 @@ async function proceed(env: Env, pendingId: string, who: Identity): Promise<Resp
     return remember(new Response(null, { status: 302, headers: { location: await completeOauth(env, pending.oauth, who) } }));
   }
   const pageToken = await mintSession(env, who, PAGE_SECONDS);
-  return remember(html(pairPage(pageToken, pending.oauth ? b64(pending.oauth) : null)));
+  return remember(html(pairPage(pageToken, pending.oauth ? b64(pending.oauth) : null, email === undefined ? await emailOnFile(env, who) : (email ?? ''))));
 }
 
 /** Tell the operator about every hundredth signup, when signups get close to the cap, and when they hit it. */
@@ -126,7 +132,7 @@ const ownerHandler = {
     // Someone signed in lands on their dashboard. Everyone else gets the front page.
     if (path === '/') {
       const who = await readSession(env, cookieValue(request, SESSION_COOKIE));
-      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) }));
+      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) }));
     }
     // The logo, and the plain-text page an assistant reads when someone pastes "set this up for me".
     const asset = (body: BodyInit, type: string) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' } });
@@ -146,7 +152,8 @@ const ownerHandler = {
       return html(consentPage(client?.clientName ?? 'An app', await startSignIn(env, url.origin, { oauth }), await seatsFull(env, signupLimit), signupLimit));
     }
     if (path === '/setup') {
-      return (await readSession(env, cookieValue(request, SESSION_COOKIE)))
+      // ?again=1: go through Google even with a session, so the email on file gets added or updated
+      return url.searchParams.get('again') !== '1' && (await readSession(env, cookieValue(request, SESSION_COOKIE)))
         ? Response.redirect(`${url.origin}/`, 302)
         : Response.redirect(await startSignIn(env, url.origin, {}), 302);
     }
@@ -188,7 +195,7 @@ const ownerHandler = {
         // someone who waited for a seat has one now; their email has done its job
         if (person.email) await seatRegistry(env).unlist(person.email.trim().toLowerCase());
       }
-      return proceed(env, p, r.who);
+      return proceed(env, p, r.who, person.email ? person.email.trim().toLowerCase() : null);
     }
 
     if (path.startsWith('/pair/')) {
