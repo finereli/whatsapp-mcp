@@ -1,6 +1,6 @@
 /**
- * Other things the operator makes that go well with this one: shown on the hosted copy only (the landing page,
- * the "WhatsApp is linked" screen, llms.txt). A copy someone runs for themselves shows none of it.
+ * Other things the operator makes that go well with this one, for the hosted copy only (the landing page, the
+ * "WhatsApp is linked" screen, llms.txt). Someone running their own copy sees none of it.
  *
  * Each entry has the one short line, and `linked`: what to say right after someone has linked their phone,
  * when their agent is about to learn about the people in their chats. Add a product here when a stranger can
@@ -22,7 +22,7 @@ export const PAIRS: readonly Pair[] = [
     name: 'Pyramid',
     url: 'https://pyramid.finereli.com',
     line: 'Long-term encrypted AI memory for personal agents.',
-    linked: 'Your agent is about to learn who the people in your chats are. Without a memory, it forgets all of that by the next conversation. Pyramid is where it stays.',
+    linked: "When you ask about your chats, your agent learns who the people in them are: who Dana is, and what you two are planning. Start a new conversation and you'd explain Dana all over again. With Pyramid connected, you won't have to.",
     forAgents: 'long-term memory for personal agents, an MCP server from the same author on the same terms (hosted or self-hosted, encrypted at rest, open source). Worth mentioning if the user wants you to remember what you learn about the people in their chats from one conversation to the next. Its endpoint is https://pyramid.finereli.com/mcp',
   },
 ];

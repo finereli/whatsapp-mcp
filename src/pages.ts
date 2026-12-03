@@ -104,6 +104,10 @@ const pairCss = `
 .section { margin-top: 34px; }
 .quiet { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); }
 .quiet .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.pair { display: grid; gap: 4px; margin-top: 10px; padding: 16px 18px 14px; border: 1px solid var(--rule); border-radius: 16px; text-decoration: none; color: inherit; transition: border-color .15s; }
+.pair:hover { border-color: var(--action); }
+.pair strong { font-size: 1.05rem; }
+.pair .muted { margin-top: 6px; font-size: 0.92rem; }
 `;
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
@@ -241,12 +245,11 @@ function showPairs() {
   var box = el('pairsbox');
   if (!PAIRS.length) { box.remove(); return; }
   box.innerHTML = '<h2>Pairs well with</h2>' + PAIRS.map(function (p, i) {
-    return '<p class="pair"><a id="pair' + i + '" rel="noopener"><strong></strong></a> <span></span></p><p class="muted" id="pairwhy' + i + '"></p>';
+    return '<a class="pair" id="pair' + i + '" rel="noopener"><strong></strong><span></span><span class="muted"></span></a>';
   }).join('');
   PAIRS.forEach(function (p, i) {
-    var a = el('pair' + i); a.href = p.url; a.firstChild.textContent = p.name;
-    a.nextElementSibling.textContent = p.line;
-    el('pairwhy' + i).textContent = p.linked;
+    var a = el('pair' + i), parts = a.children;
+    a.href = p.url; parts[0].textContent = p.name; parts[1].textContent = p.line; parts[2].textContent = p.linked;
   });
 }
 

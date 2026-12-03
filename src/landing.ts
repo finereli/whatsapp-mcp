@@ -188,10 +188,11 @@ ${waitlistCss}.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items:
 .facts.yes li { border-left-color: var(--action); }
 .facts strong { display: block; }
 .pairs { margin-top: 56px; }
-.pairs ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
-.pairs li { padding-left: 18px; border-left: 3px solid var(--rule); max-width: 34rem; }
-.pairs li strong { margin-right: 4px; }
-.pairs .muted { margin-top: 12px; font-size: 0.92rem; }
+.pair-list { margin-top: 12px; display: grid; gap: 12px; max-width: 34rem; }
+.pair { display: grid; gap: 4px; padding: 16px 18px 14px; border: 1px solid var(--rule); border-radius: 16px; text-decoration: none; color: inherit; transition: border-color .15s; }
+.pair:hover { border-color: var(--action); }
+.pair strong { font: 600 1.05rem/1.3 ui-sans-serif, system-ui, sans-serif; }
+.pairs .muted { margin-top: 12px; font-size: 0.92rem; max-width: 34rem; }
 
 footer { margin-top: 56px; margin-bottom: 56px; padding-top: 20px; border-top: 1px solid var(--rule); }
 footer p { margin: 0; max-width: none; }
@@ -285,10 +286,10 @@ footer p { margin: 0; max-width: none; }
 ${hosted && PAIRS.length ? `
   <section class="pairs" aria-labelledby="pairs-h">
     <h2 id="pairs-h">Pairs well with</h2>
-    <ul>
-      ${PAIRS.map((p) => `<li><a href="${esc(p.url)}" rel="noopener"><strong>${esc(p.name)}</strong></a> <span>${esc(p.line)}</span></li>`).join('\n      ')}
-    </ul>
-    <p class="muted">Made by the same person, on the same terms: hosted or run your own, encrypted at rest, open source.</p>
+    <div class="pair-list">
+      ${PAIRS.map((p) => `<a class="pair" href="${esc(p.url)}" rel="noopener"><strong>${esc(p.name)}</strong><span>${esc(p.line)}</span></a>`).join('\n      ')}
+    </div>
+    <p class="muted">I make it on the same terms as this one: use my copy or run your own, it's encrypted at rest, and it's open source.</p>
   </section>
 ` : ''}
   <footer class="muted">
