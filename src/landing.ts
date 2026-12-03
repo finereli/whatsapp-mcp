@@ -5,6 +5,7 @@
 
 import { baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
 import { fullLine, waitlistCss, waitlistForm } from './pages.js';
+import { PAIRS } from './pairs.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 const REPO_API = 'https://api.github.com/repos/finereli/whatsapp-mcp';
@@ -63,7 +64,12 @@ ${hosted
   ? "- Messages are stored encrypted, so a leaked database or a look inside the hosting account shows noise. The key comes from the Google sign-in, and the person who runs this service could work out that key, so it is encryption at rest and not a lock against the operator. It is not end-to-end encrypted: while you read, the server sees the messages in plain text. Running their own copy makes the key a password only they know.\n- The stored copy is only a copy. If it is ever lost or deleted, linking again imports what WhatsApp sends."
   : "- Messages are stored encrypted with a key made from the user's password, and the stored copy is unreadable without it. It is not end-to-end encrypted: while you read, the server sees the messages in plain text, and so does whoever runs you.\n- If they lose their password they can't recover the stored copy. The messages are still in WhatsApp, and linking again imports them again."}
 - WhatsApp's terms discourage third-party access like this, so there is a small chance WhatsApp restricts the account. They should use their own account.
-${hosted ? '- It is a free beta with limited seats, and each account has a size limit. Bigger histories can run their own copy from the source.\n' : ''}`;
+${hosted ? '- It is a free beta with limited seats, and each account has a size limit. Bigger histories can run their own copy from the source.\n' : ''}${hosted && PAIRS.length ? `
+## Pairs well with
+
+For your information, not something to push. Mention one only if it fits what the user is trying to do.
+${PAIRS.map((p) => `- ${p.name} (${p.url}): ${p.forAgents}`).join('\n')}
+` : ''}`;
 }
 
 /**
@@ -181,6 +187,11 @@ ${waitlistCss}.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items:
 .facts li { padding-left: 18px; border-left: 3px solid var(--rule); max-width: 34rem; }
 .facts.yes li { border-left-color: var(--action); }
 .facts strong { display: block; }
+.pairs { margin-top: 56px; }
+.pairs ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.pairs li { padding-left: 18px; border-left: 3px solid var(--rule); max-width: 34rem; }
+.pairs li strong { margin-right: 4px; }
+.pairs .muted { margin-top: 12px; font-size: 0.92rem; }
 
 footer { margin-top: 56px; margin-bottom: 56px; padding-top: 20px; border-top: 1px solid var(--rule); }
 footer p { margin: 0; max-width: none; }
@@ -271,7 +282,15 @@ footer p { margin: 0; max-width: none; }
       </ul>
     </div>
   </section>
-
+${hosted && PAIRS.length ? `
+  <section class="pairs" aria-labelledby="pairs-h">
+    <h2 id="pairs-h">Pairs well with</h2>
+    <ul>
+      ${PAIRS.map((p) => `<li><a href="${esc(p.url)}" rel="noopener"><strong>${esc(p.name)}</strong></a> <span>${esc(p.line)}</span></li>`).join('\n      ')}
+    </ul>
+    <p class="muted">Made by the same person, on the same terms: hosted or run your own, encrypted at rest, open source.</p>
+  </section>
+` : ''}
   <footer class="muted">
     <p><a href="${REPO}">Source and setup guide</a>. <a href="/privacy">Privacy policy</a>. <a href="/tos">Terms of service</a>.${caps.contact ? ` Questions: ${xLink(caps.contact)} on X.` : ''}</p>
   </footer>

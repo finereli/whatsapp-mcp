@@ -1,5 +1,6 @@
 /** The pages a person sees while signing in and linking their phone. */
 import { esc, page, xLink } from './ui.js';
+import { PAIRS } from './pairs.js';
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
@@ -107,10 +108,12 @@ const pairCss = `
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
 /** `email`: the address on file ('' for none), or undefined where the server keeps no emails (one person). */
+/** Pairs (pairs.ts) show only where the server keeps emails, which is the hosted copy. */
 export function pairPage(token: string, req: string | null, email?: string) {
+  const pairs = email === undefined ? [] : PAIRS.map(({ name, url, line, linked }) => ({ name, url, line, linked }));
   return page('Link WhatsApp', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
-    script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)};\n${PAIR_JS}`,
+    script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)}, PAIRS = ${JSON.stringify(pairs)};\n${PAIR_JS}`,
   });
 }
 
@@ -213,12 +216,14 @@ function doneScreen(s) {
     '<p>In Claude Code, run this, then type <code>/mcp</code> and sign in:</p>' +
     '<div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>' +
     '<p class="muted">Other MCP clients: point them at <code id="url"></code>.</p></div>' +
+    '<div class="section" id="pairsbox"></div>' +
     '<div class="section" id="emailbox"></div>' +
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="relink" type="button">Unlink and scan again</button>' +
     '<button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>')) { summarize(s); return; }
   summarize(s);
   el('cmd').textContent = cmd; el('url').textContent = location.origin + '/mcp';
   showEmail();
+  showPairs();
   el('copy').onclick = function () {
     var b = el('copy');
     function done(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy'; }, 1800); }
@@ -230,6 +235,19 @@ function doneScreen(s) {
     el('yes').onclick = function () { this.disabled = true; this.textContent = 'Unlinking...'; post('/pair/relink').then(function () { location.reload(); }); };
   };
   wireErase();
+}
+
+function showPairs() {
+  var box = el('pairsbox');
+  if (!PAIRS.length) { box.remove(); return; }
+  box.innerHTML = '<h2>Pairs well with</h2>' + PAIRS.map(function (p, i) {
+    return '<p class="pair"><a id="pair' + i + '" rel="noopener"><strong></strong></a> <span></span></p><p class="muted" id="pairwhy' + i + '"></p>';
+  }).join('');
+  PAIRS.forEach(function (p, i) {
+    var a = el('pair' + i); a.href = p.url; a.firstChild.textContent = p.name;
+    a.nextElementSibling.textContent = p.line;
+    el('pairwhy' + i).textContent = p.linked;
+  });
 }
 
 function showEmail() {
