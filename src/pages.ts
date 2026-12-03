@@ -216,10 +216,10 @@ function doneScreen(s) {
   if (!screen('done',
     '<h1>' + tickIcon + 'WhatsApp is linked</h1>' +
     '<p class="stat" id="summary"></p><p class="err" id="fullnote"></p><p class="muted" id="unnamed"></p>' +
-    '<div class="section"><h2>Connect your agent</h2>' +
+    '<div class="section"><h2>Connect your assistant</h2>' +
     '<p>In Claude Code, run this, then type <code>/mcp</code> and sign in:</p>' +
     '<div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>' +
-    '<p class="muted">Other MCP clients: point them at <code id="url"></code>.</p></div>' +
+    '<p class="muted">In other MCP clients, add <code id="url"></code> as an MCP server.</p></div>' +
     '<div class="section" id="pairsbox"></div>' +
     '<div class="section" id="emailbox"></div>' +
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="relink" type="button">Unlink and scan again</button>' +
@@ -257,11 +257,11 @@ function showEmail() {
   var box = el('emailbox');
   if (EMAIL === null) { box.remove(); return; }
   if (EMAIL) {
-    box.innerHTML = '<h2>Updates</h2><p class="muted">News about outages, changes to the service and its terms, and other things I make goes to <strong id="addr"></strong>.</p>';
+    box.innerHTML = '<h2>Updates</h2><p class="muted">You&#39;ll get emails at <strong id="addr"></strong> about outages, changes to the service and its terms, and other things I make.</p>';
     el('addr').textContent = EMAIL;
   } else {
-    box.innerHTML = '<h2>Updates</h2><p>I don&#39;t have your email, so I can&#39;t tell you when something breaks or changes. ' +
-      'Sign in again and I&#39;ll keep the address your Google account uses. Your linked WhatsApp and stored messages stay as they are.</p>' +
+    box.innerHTML = '<h2>Updates</h2><p>There&#39;s no email address on your account, so you won&#39;t hear about outages or changes to the service. ' +
+      'Sign in again to add the address your Google account uses. Your linked WhatsApp and stored messages stay as they are.</p>' +
       '<a class="button" href="/setup?again=1">Sign in again</a>';
   }
 }
