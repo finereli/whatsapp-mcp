@@ -90,7 +90,6 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
     more: { h: 'One more thing', p: 'WhatsApp MCP works really well with this too.', products: [
       { name: 'Pyramid', why: 'When your assistant reads your chats, it learns who Dana is and what the two of you are planning. With Pyramid, your assistant can still know that in the next conversation.' },
     ] },
-    topLink: { label: 'GitHub', href: REPO },
     footer: [
       { label: 'Source on GitHub', href: REPO },
       { label: 'Run your own', href: `${REPO}#run-your-own-copy` },

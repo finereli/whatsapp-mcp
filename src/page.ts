@@ -1,4 +1,4 @@
-// pwa-kit: landing/functions/page.ts v6
+// pwa-kit: landing/functions/page.ts v7
 /**
  * page.ts - the landing page shared by the Fleet (Pyramid, WhatsApp MCP, Mesh, Slow Reader...).
  *
@@ -141,6 +141,7 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .action .small { margin: 0; color: var(--muted); flex-basis: 100%; }
 .button.ghost { display: inline-flex; align-items: center; gap: 9px; background: none; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
 .button.ghost:hover { filter: none; background: var(--card); }
+.button.ghost .mark { margin: -3px 0; }
 .notice { margin-top: 22px; }
 @media (min-width: 940px) {
   .hero { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); grid-template-areas: "text picture" "install picture"; column-gap: 64px; row-gap: 28px; align-items: end; padding-top: 64px; padding-bottom: 80px; }
