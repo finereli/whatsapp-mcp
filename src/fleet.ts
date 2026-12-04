@@ -32,8 +32,8 @@ export const FLEET: readonly FleetProduct[] = [
     url: 'https://whatsapp.finereli.com',
     accent: '#0b6b55',
     accentDark: '#5fd1a8',
-    headline: 'WhatsApp MCP',
-    subhead: 'Fully hosted, open source and encrypted, so Claude, ChatGPT or Grok can search personal and group chats, voice notes and files included.',
+    headline: 'Fully hosted, encrypted WhatsApp MCP',
+    subhead: 'Claude, ChatGPT or Grok can search personal and group chats, voice notes and files included. Open source, so anyone can check the code.',
   },
 ];
 

@@ -11,8 +11,8 @@ const REPO = 'https://github.com/finereli/whatsapp-mcp';
 const icon = '<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 5h16a5 5 0 0 1 5 5v7a5 5 0 0 1-5 5H13l-6 5v-5.2A5 5 0 0 1 3 17v-7a5 5 0 0 1 5-5Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="15" cy="13" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m17.7 15.7 3 3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-const HEADLINE = 'WhatsApp MCP';
-const SUBHEAD = 'Fully hosted, open source and encrypted, so Claude, ChatGPT or Grok can search personal and group chats, voice notes and files included.';
+const HEADLINE = 'Fully hosted, encrypted WhatsApp MCP';
+const SUBHEAD = 'Claude, ChatGPT or Grok can search personal and group chats, voice notes and files included. Open source, so anyone can check the code.';
 
 /** The waitlist form, for when every spot is taken. Its fields need styles the shared page doesn't have. */
 const waitlistCss = `<style>
@@ -34,7 +34,7 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
     name: 'WhatsApp MCP',
     icon,
     theme: { accent: '#0b6b55', accentDark: '#5fd1a8', band: '#e8f4ee', bandDark: '#0f1a16' },
-    title: 'WhatsApp MCP - fully hosted, open source and encrypted',
+    title: 'WhatsApp MCP - fully hosted, encrypted and open source',
     description: `${SUBHEAD} No Python, no VPS, no obscure terminal commands.`,
     head: `${iconLinks}
 <meta property="og:type" content="website">
