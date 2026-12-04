@@ -1,4 +1,4 @@
-// pwa-kit: landing/functions/page.ts v5
+// pwa-kit: landing/functions/page.ts v6
 /**
  * page.ts - the landing page shared by the Fleet (Pyramid, WhatsApp MCP, Mesh, Slow Reader...).
  *
@@ -15,7 +15,7 @@
  * renderArticle() puts a longer piece (an opinion article linked from the page) in the same
  * look: the same top bar, type and accent, one readable column, and a close back to the start.
  */
-import { FLEET, claudeMark, grokMark, openaiMark, type FleetProduct } from './fleet.js';
+import { FLEET, claudeMark, githubMark, grokMark, openaiMark, type FleetProduct } from './fleet.js';
 
 export interface InstallTab { tab: string; how: string; code: string }
 export interface Link { label: string; href: string }
@@ -37,7 +37,7 @@ export interface LandingContent {
   subhead: string | string[];
   /** A button under the subhead, for a product whose first step is a page of its own (WhatsApp MCP:
    *  sign in and link the phone), with an optional small line beside it. */
-  action?: { label: string; href: string; note?: string };
+  action?: { label: string; href: string; note?: string; /** a quieter second button beside it; GitHub gets its logo */ second?: Link };
   /** Trusted HTML above the action, for a state worth saying first (full, with a waitlist form). */
   notice?: string;
   /** Trusted HTML for <head>: the app's icons, social card, extra CSS. */
@@ -138,7 +138,9 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .lede { font-size: 1.05rem; line-height: 1.5; margin: 0; }
 .lede + .lede { margin-top: 12px; }
 .action { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 26px; }
-.action .small { margin: 0; color: var(--muted); }
+.action .small { margin: 0; color: var(--muted); flex-basis: 100%; }
+.button.ghost { display: inline-flex; align-items: center; gap: 9px; background: none; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.button.ghost:hover { filter: none; background: var(--card); }
 .notice { margin-top: 22px; }
 @media (min-width: 940px) {
   .hero { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); grid-template-areas: "text picture" "install picture"; column-gap: 64px; row-gap: 28px; align-items: end; padding-top: 64px; padding-bottom: 80px; }
@@ -184,9 +186,9 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .thinking { padding: 6px 0; } .thinking .mark { animation: pulse 1.1s ease-in-out infinite; }
 .composer { display: flex; padding: 4px 12px 12px; }
 .box { flex: 1; border: 1px solid var(--cl-line); border-radius: 18px; background: light-dark(#ffffff, #30302e); padding: 10px 10px 8px 14px; box-shadow: 0 2px 8px -4px rgba(0,0,0,.12); }
-.field { height: 26px; display: flex; align-items: center; font-size: 0.93rem; white-space: nowrap; overflow: hidden; }
+.field { min-height: 26px; padding-top: 3px; font-size: 0.93rem; line-height: 1.4; overflow-wrap: anywhere; }
 .field .ph { color: var(--muted); } .field.has .ph { display: none; }
-.caret { width: 2px; height: 1.15em; margin-left: 1px; background: var(--cl-ink); animation: blink 1s steps(2, start) infinite; visibility: hidden; }
+.caret { display: inline-block; vertical-align: text-bottom; width: 2px; height: 1.15em; margin-left: 1px; background: var(--cl-ink); animation: blink 1s steps(2, start) infinite; visibility: hidden; }
 .field.live .caret { visibility: visible; }
 .boxrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .plus { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--cl-line); border-radius: 8px; color: var(--muted); font-size: 18px; line-height: 1; }
@@ -397,7 +399,7 @@ ${topBar(c)}
     <h1>${esc(c.headline)}</h1>
     ${(Array.isArray(c.subhead) ? c.subhead : [c.subhead]).map((p) => `<p class="lede">${esc(p)}</p>`).join('')}
     ${c.notice ? `<div class="notice">${c.notice}</div>` : ''}
-    ${c.action ? `<div class="action"><a class="button" href="${esc(c.action.href)}">${esc(c.action.label)}</a>${c.action.note ? `<p class="small">${esc(c.action.note)}</p>` : ''}</div>` : ''}
+    ${c.action ? `<div class="action"><a class="button" href="${esc(c.action.href)}">${esc(c.action.label)}</a>${c.action.second ? `<a class="button ghost" href="${esc(c.action.second.href)}" rel="noopener">${c.action.second.label === 'GitHub' ? githubMark(20) : ''}${esc(c.action.second.label)}</a>` : ''}${c.action.note ? `<p class="small">${esc(c.action.note)}</p>` : ''}</div>` : ''}
   </div>
   ${pic.kind === 'claude' ? claudeWindow(c, pic) : `<figure class="picture" aria-label="${esc(pic.caption)}">${pic.html}</figure>`}
   ${c.install ? `<div class="install" id="install">

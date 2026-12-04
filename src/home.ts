@@ -12,7 +12,7 @@ const icon = '<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const HEADLINE = 'Fully hosted, encrypted WhatsApp MCP';
-const SUBHEAD = 'Claude, ChatGPT or Grok can search personal and group chats, voice notes and files included. Open source, so anyone can check the code.';
+const SUBHEAD = 'Search personal and group chats with Claude, ChatGPT or Grok. Voice notes and files included.';
 
 /** The waitlist form, for when every spot is taken. Its fields need styles the shared page doesn't have. */
 const waitlistCss = `<style>
@@ -43,11 +43,11 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">${full ? waitlistCss : ''}`,
     headline: HEADLINE,
-    subhead: [SUBHEAD, 'No Python, no VPS, no obscure terminal commands. Scan a QR code with your phone, add one address to your assistant, and that\'s it.'],
+    subhead: [SUBHEAD, 'No Python, no VPS, no obscure terminal commands. Scan a QR code with your phone, set up a connector in your assistant, and that\'s it.'],
     notice: full
       ? `<p><strong>Full for now.</strong> ${esc(fullLine(caps.signupLimit ?? 0))} Already signed up? <a href="/setup">Sign in</a>.</p>${waitlistForm('landing')}`
       : undefined,
-    action: full ? undefined : { label: 'Get started', href: '/setup', note: 'Sign in with Google and scan a QR code.' },
+    action: full ? undefined : { label: 'Link your account', href: '/setup', note: 'Sign in with Google and scan a QR code.', second: { label: 'GitHub', href: REPO } },
     install: { label: 'Then add it to', tabs: [
       { tab: 'Claude', how: 'Then in Claude: Settings, Connectors, Add custom connector. Paste this and sign in with Google:', code: mcp },
       { tab: 'ChatGPT', how: 'Then in ChatGPT: Settings, Connectors, add a custom MCP server (it may need developer mode). Paste this and sign in with Google:', code: mcp },
@@ -79,14 +79,14 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
       'With WhatsApp MCP, your chats go to the assistant that already knows the rest. Claude can find the date someone mentioned in a chat, check it against your calendar and draft the reply, all in one conversation.',
     ] },
     worth: { h: 'Worth knowing', items: [
-      { h: 'Read-only', p: 'Your assistant can\'t send, edit or delete anything in WhatsApp. Nothing is sent in your name, which also keeps the risk to your account low.' },
       { h: 'Your personal WhatsApp', p: 'It works with your own account and all its chats and groups, not only WhatsApp Business numbers.' },
       { h: 'Encrypted', p: 'Your messages are stored encrypted, with a key that comes from your sign-in. One button on your dashboard unlinks WhatsApp and erases everything.' },
       { h: 'Open source', p: 'Read the code, or run your own copy on Cloudflare or with Docker.' },
       { h: 'Nothing on your computer', p: 'It works in Claude, ChatGPT and Grok on your phone, on the web and on the desktop, and nothing stops when your laptop sleeps.' },
-      { h: 'Free for now', p: free },
+      { h: 'Read-only', p: 'Your assistant can\'t send, edit or delete anything in WhatsApp. Nothing is sent in your name, which also keeps the risk to your account low.' },
+      { h: 'Free', p: free },
     ] },
-    closing: { h: 'Everything in your WhatsApp, one question away.', button: full ? 'Join the waitlist' : 'Get started', href: full ? '#wl-email' : '/setup' },
+    closing: { h: 'Everything in your WhatsApp, one question away.', button: full ? 'Join the waitlist' : 'Link your account', href: full ? '#wl-email' : '/setup' },
     more: { h: 'One more thing', p: 'WhatsApp MCP works really well with this too.', products: [
       { name: 'Pyramid', why: 'When your assistant reads your chats, it learns who Dana is and what the two of you are planning. With Pyramid, your assistant can still know that in the next conversation.' },
     ] },
