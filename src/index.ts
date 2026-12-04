@@ -19,6 +19,7 @@ import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
 import { llmsTxt } from './landing.js';
 import { landingPage } from './landing.js';
+import { hostedLanding } from './home.js';
 import { privacyPage } from './privacy.js';
 import { tosPage } from './tos.js';
 import {
@@ -132,7 +133,7 @@ const ownerHandler = {
     // Someone signed in lands on their dashboard. Everyone else gets the front page.
     if (path === '/') {
       const who = await readSession(env, cookieValue(request, SESSION_COOKIE));
-      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) }));
+      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : (hosted ? hostedLanding(url.origin, { signupLimit, maxMessages: limitsOf(env).messages, full: await seatsFull(env, signupLimit) }) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) })));
     }
     // The logo, and the plain-text page an assistant reads when someone pastes "set this up for me".
     const asset = (body: BodyInit, type: string) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' } });
