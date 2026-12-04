@@ -1,4 +1,4 @@
-// pwa-kit: landing/functions/page.ts v7
+// pwa-kit: landing/functions/page.ts v8
 /**
  * page.ts - the landing page shared by the Fleet (Pyramid, WhatsApp MCP, Mesh, Slow Reader...).
  *
@@ -37,7 +37,7 @@ export interface LandingContent {
   subhead: string | string[];
   /** A button under the subhead, for a product whose first step is a page of its own (WhatsApp MCP:
    *  sign in and link the phone), with an optional small line beside it. */
-  action?: { label: string; href: string; note?: string; /** a quieter second button beside it; GitHub gets its logo */ second?: Link };
+  action?: { label: string; href: string; note?: string; /** trusted SVG before the label (the kit's whatsappMark, say) */ icon?: string; /** a quieter second button beside it; GitHub gets its logo */ second?: Link };
   /** Trusted HTML above the action, for a state worth saying first (full, with a waitlist form). */
   notice?: string;
   /** Trusted HTML for <head>: the app's icons, social card, extra CSS. */
@@ -142,6 +142,7 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .button.ghost { display: inline-flex; align-items: center; gap: 9px; background: none; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
 .button.ghost:hover { filter: none; background: var(--card); }
 .button.ghost .mark { margin: -3px 0; }
+.button.withicon { display: inline-flex; align-items: center; gap: 9px; } .button.withicon .mark { margin: -3px 0; }
 .notice { margin-top: 22px; }
 @media (min-width: 940px) {
   .hero { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); grid-template-areas: "text picture" "install picture"; column-gap: 64px; row-gap: 28px; align-items: end; padding-top: 64px; padding-bottom: 80px; }
@@ -173,7 +174,7 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .titlebar i:nth-child(2) { background: #febc2e; } .titlebar i:nth-child(3) { background: #28c840; }
 .titlebar b { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-right: 47px; font: 600 0.82rem/1 ui-sans-serif, system-ui, sans-serif; }
 .mark.claude { color: #d97757; flex: none; }
-.thread { flex: 1; min-height: 0; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; font-size: 15.5px; line-height: 1.45; }
+.thread { flex: 1; min-height: 0; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; scroll-behavior: smooth; font-size: 15.5px; line-height: 1.45; }
 @media (min-width: 940px) { .thread { font-size: 16.5px; padding: 20px 20px 10px; gap: 14px; } }
 .empty { margin: auto; text-align: center; display: grid; justify-items: center; gap: 12px; transition: opacity .4s; }
 .empty b { font: 400 1.05rem/1.3 Georgia, 'Times New Roman', serif; }
@@ -305,15 +306,15 @@ function chatScript(scene: { q: string; a: string }): string {
     send.className = 'send on press'; await pause(150);
     typed.textContent = ''; field.className = 'field'; send.className = 'send';
     empty.className = 'empty gone'; await pause(400); thread.removeChild(empty);
-    thread.appendChild(el('msg me', esc(s.q)));
+    thread.appendChild(el('msg me', esc(s.q))); thread.scrollTop = thread.scrollHeight;
     await pause(650);
     var ai = el('msg ai'), thinking = el('thinking', MARK), ans = el('answer');
-    ai.appendChild(thinking); ai.appendChild(ans); thread.appendChild(ai);
+    ai.appendChild(thinking); ai.appendChild(ans); thread.appendChild(ai); thread.scrollTop = thread.scrollHeight;
     await pause(1300);
-    ai.removeChild(thinking); ai.insertAdjacentHTML('beforeend', MARK);
+    ai.removeChild(thinking); ai.insertAdjacentHTML('beforeend', MARK); thread.scrollTop = thread.scrollHeight;
     var words = s.a.split(' ');
     for (var j = 0; j < words.length; j++) {
-      var w = document.createElement('span'); w.className = 'w'; w.textContent = (j ? ' ' : '') + words[j]; ans.appendChild(w);
+      var w = document.createElement('span'); w.className = 'w'; w.textContent = (j ? ' ' : '') + words[j]; ans.appendChild(w); thread.scrollTop = thread.scrollHeight;
       await pause(55 + Math.random() * 45);
     }
   })(SCENE);
@@ -400,7 +401,7 @@ ${topBar(c)}
     <h1>${esc(c.headline)}</h1>
     ${(Array.isArray(c.subhead) ? c.subhead : [c.subhead]).map((p) => `<p class="lede">${esc(p)}</p>`).join('')}
     ${c.notice ? `<div class="notice">${c.notice}</div>` : ''}
-    ${c.action ? `<div class="action"><a class="button" href="${esc(c.action.href)}">${esc(c.action.label)}</a>${c.action.second ? `<a class="button ghost" href="${esc(c.action.second.href)}" rel="noopener">${c.action.second.label === 'GitHub' ? githubMark(20) : ''}${esc(c.action.second.label)}</a>` : ''}${c.action.note ? `<p class="small">${esc(c.action.note)}</p>` : ''}</div>` : ''}
+    ${c.action ? `<div class="action"><a class="button${c.action.icon ? ' withicon' : ''}" href="${esc(c.action.href)}">${c.action.icon ?? ''}${esc(c.action.label)}</a>${c.action.second ? `<a class="button ghost" href="${esc(c.action.second.href)}" rel="noopener">${c.action.second.label === 'GitHub' ? githubMark(20) : ''}${esc(c.action.second.label)}</a>` : ''}${c.action.note ? `<p class="small">${esc(c.action.note)}</p>` : ''}</div>` : ''}
   </div>
   ${pic.kind === 'claude' ? claudeWindow(c, pic) : `<figure class="picture" aria-label="${esc(pic.caption)}">${pic.html}</figure>`}
   ${c.install ? `<div class="install" id="install">
