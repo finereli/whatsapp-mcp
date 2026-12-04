@@ -21,3 +21,6 @@ buttons are gone.
 
 Baseline, Nov 20 to Dec 3 (14 days): 1,332 views, 356 clicks, 26.7% click rate, about 95 views and 25 clicks
 a day. Daily click rate ranged from 8% to 48%, so judge after two weeks at least, not on a day or two.
+
+2026-12-04 22:09 UTC, version 4516663d: the Pyramid card took Pyramid's current subhead (kit landing v9). Same
+experiment; no change to the page above it.
