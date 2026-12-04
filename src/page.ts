@@ -1,4 +1,4 @@
-// pwa-kit: landing/functions/page.ts v9
+// pwa-kit: landing/functions/page.ts v12
 /**
  * page.ts - the landing page shared by the Fleet (Pyramid, WhatsApp MCP, Mesh, Slow Reader...).
  *
@@ -127,11 +127,13 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .button:hover { filter: brightness(1.07); }
 
 .heroband { background: var(--band); }
-.top { display: flex; align-items: center; justify-content: space-between; padding-top: 18px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-top: 18px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 800 1.15rem/1 ${F}; }
 .brand svg { display: block; color: var(--accent); }
-.toplinks { display: flex; gap: 18px; }
+.toplinks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .top a.small { text-decoration: none; color: var(--muted); }
+.top a.gh { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 560px) { .top a.gh span { display: none; } .toplinks { gap: 8px 16px; } }
 .top a.small:hover { color: var(--ink); }
 .hero { display: grid; gap: 18px; padding-top: 20px; padding-bottom: 40px; grid-template-areas: "text" "install" "picture"; }
 .hero-text { grid-area: text; } .picture { grid-area: picture; margin: 0; } .install { grid-area: install; }
@@ -156,7 +158,7 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .tab { display: inline-flex; align-items: center; gap: 5px; font: 700 14px/1 ${F}; padding: 8px 10px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; }
 .tab[aria-selected="true"] { background: var(--band); border-color: var(--rule); color: var(--ink); }
 .tab .mark:not(.claude) { color: var(--ink); }
-@media (max-width: 480px) { .install .tabs { flex-wrap: nowrap; gap: 0; } .install .tab { padding: 8px 6px; font-size: 13px; gap: 4px; white-space: nowrap; } .install .tab .mark { width: 13px; height: 13px; } }
+@media (max-width: 480px) { .install .tabs { flex-wrap: nowrap; gap: 0; overflow-x: auto; scrollbar-width: none; } .install .tabs::-webkit-scrollbar { display: none; } .install .copyrow code { font-size: 11.5px; padding: 10px 9px; } .install .tab { padding: 8px 6px; font-size: 13px; gap: 4px; white-space: nowrap; } .install .tab .mark { width: 13px; height: 13px; } }
 .panel p { font-size: 15px; line-height: 1.45; color: var(--muted); margin: 0 0 10px; max-width: none; }
 .copyrow { display: flex; gap: 8px; align-items: stretch; }
 .copyrow code { flex: 1; display: block; padding: 10px 11px; border-radius: 10px; font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }
@@ -237,7 +239,7 @@ h3 { font: 700 1.15rem/1.3 ${F}; margin: 0 0 6px; }
 .pair:hover { border-color: var(--pc); }
 .pname { font: 700 15px/1 ${F}; color: var(--pc); }
 .pair strong { font: 800 clamp(1.5rem, 4vw, 2rem)/1.1 ${F}; letter-spacing: -0.02em; }
-.pair .why { font-size: 16px; }
+.pair .why { font-size: 17px; }
 .go { font-weight: 700; color: var(--pc); }
 .readmore { font-weight: 700; color: var(--accent); text-decoration: none; }
 .readmore:hover { text-decoration: underline; }
@@ -339,9 +341,11 @@ const tabsScript = `
 
 function moreCards(more: NonNullable<LandingContent['more']>): string {
   const cards = more.products.map(({ name, why }) => {
+    // The card shows the headline and why the two go together; the product's subhead stays in
+    // FLEET (an experiment: the subhead repeated what the headline and the line below it say).
     const p: FleetProduct | undefined = FLEET.find((f) => f.name === name);
     if (!p) throw new Error(`landing: no Fleet product called ${name}`);
-    return `<a class="pair" href="${p.url}" style="--pc: light-dark(${p.accent}, ${p.accentDark})"><span class="pname">${esc(p.name)}</span><strong>${esc(p.headline)}</strong><span>${esc(p.subhead)}</span><span class="muted why">${esc(why)}</span><span class="go">${esc(p.url.replace('https://', ''))} →</span></a>`;
+    return `<a class="pair" href="${p.url}" style="--pc: light-dark(${p.accent}, ${p.accentDark})"><span class="pname">${esc(p.name)}</span><strong>${esc(p.headline)}</strong><span class="why">${esc(why)}</span><span class="go">${esc(p.url.replace('https://', ''))} →</span></a>`;
   });
   return `<section class="wrap section more" aria-labelledby="more-h">
   <h2 id="more-h">${esc(more.h)}</h2>
@@ -372,7 +376,11 @@ function topBar(c: { name: string; icon: string; nav?: Link[]; topLink?: Link })
   const links = [...(c.nav ?? []), ...(c.topLink ? [c.topLink] : [])];
   return `<header class="wrap top">
   <a class="brand" href="/">${sized(c.icon, 30)}${esc(c.name)}</a>
-  ${links.length ? `<nav class="toplinks">${links.map((l) => `<a class="small" href="${esc(l.href)}"${/^https?:/.test(l.href) ? ' rel="noopener"' : ''}>${esc(l.label)}</a>`).join('')}</nav>` : ''}
+  ${links.length ? `<nav class="toplinks">${links.map((l) => {
+    // GitHub gets its mark, and on a phone only the mark, so the other links fit beside the name.
+    const gh = l.label === 'GitHub';
+    return `<a class="small${gh ? ' gh' : ''}" href="${esc(l.href)}"${/^https?:/.test(l.href) ? ' rel="noopener"' : ''}${gh ? ' aria-label="GitHub"' : ''}>${gh ? `${githubMark(18)}<span>GitHub</span>` : esc(l.label)}</a>`;
+  }).join('')}</nav>` : ''}
 </header>`;
 }
 
