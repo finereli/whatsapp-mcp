@@ -24,3 +24,6 @@ a day. Daily click rate ranged from 8% to 48%, so judge after two weeks at least
 
 2026-12-04 22:09 UTC, version 4516663d: the Pyramid card took Pyramid's current subhead (kit landing v9). Same
 experiment; no change to the page above it.
+
+2026-12-05 05:56 UTC, version 01eee00d: kit landing v12. The Pyramid card shows only its headline and why the
+two go together (no subhead); phone fixes to the top bar and the connector tabs. Inside the same experiment.
