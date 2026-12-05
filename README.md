@@ -1,26 +1,38 @@
-# whatsapp-mcp
+# WhatsApp MCP
 
 <a href="https://hackergit.org/r/finereli/whatsapp-mcp"><img src="https://hackergit.org/badge/finereli/whatsapp-mcp.svg?style=rank" alt="Hacker News" height="55"></a>
 
-Connect ChatGPT, Claude or Grok to your WhatsApp. It is a read-only MCP server over your own message history, stored encrypted, and open source.
+**Fully hosted WhatsApp MCP.** Search personal and group chats with Claude, ChatGPT or Grok. Voice notes and files included. Encrypted at rest with AES-256-GCM.
 
-You link your phone once, the way you'd link WhatsApp Web, and from then on any MCP client can search and read your chats. It can't send anything.
+No Python, no VPS, no obscure terminal commands. Scan a QR code with your phone, set up a connector in your assistant, and that's it. It only reads: your assistant can't send, edit or delete anything in WhatsApp.
 
 Built by [@finereli](https://x.com/finereli). Questions and bug reports go in an issue here, or to me on X.
 
-There are two ways to use it:
+## Use it
 
-- **Use it at [whatsapp.finereli.com](https://whatsapp.finereli.com).** This is the quick way. Sign in with Google, scan the QR code with your phone, and add `https://whatsapp.finereli.com/mcp` to your agent. It's a free beta with a limited number of seats and a size limit per account. Your messages are encrypted at rest, but I run the login service, so in principle I could derive your key. "What it guarantees" below says exactly what that means. If you'd rather not trust me, run your own copy.
-- **Run your own copy** in your Cloudflare account. This is what the setup guide below covers. Free apart from Cloudflare's few dollars a month, and the key comes from a password only you know. Anyone can also run it as a service for other people: see "Running it for other people".
+1. Open [whatsapp.finereli.com](https://whatsapp.finereli.com), choose **Connect WhatsApp**, sign in with Google and scan the QR code with your phone, the same way you'd link WhatsApp Web. The first time, it takes a minute or two to bring in your recent messages.
+2. Set up a connector in your assistant with `https://whatsapp.finereli.com/mcp`, and sign in with Google when it asks.
+   - Claude: go to Settings, Connectors, Add custom connector.
+   - ChatGPT: go to Settings, Connectors, and add a custom MCP server (you may need to turn on developer mode).
+   - Grok: add it as a custom connector.
+   - Claude Code: `claude mcp add --transport http whatsapp https://whatsapp.finereli.com/mcp`, then `/mcp`.
 
-The easiest way to set up the hosted version is to let your agent do it. Paste this into Claude, ChatGPT or Grok:
+Or let your assistant walk you through it. Paste this into Claude, ChatGPT or Grok:
 
 > Set up WhatsApp for me via https://whatsapp.finereli.com. Read https://whatsapp.finereli.com/llms.txt and walk me through it.
 
-Ask your agent things like:
+It works with your personal WhatsApp, not only Business numbers, and from your assistant on your phone, the web or the desktop. Nothing runs on your computer.
 
-- "What did Dana say about the flights?"
-- "Find every message where someone mentioned the lease, across all my chats."
+It's free for now, for the first 1,000 people, with a size limit per account. I may charge a small fee later to cover hosting and maintenance. To unlink WhatsApp and erase everything, press one button on your dashboard.
+
+Your messages are encrypted at rest with a key that comes from your sign-in. I run the login service, so in principle I could derive that key; "What it guarantees" below says exactly what that means. If you'd rather not trust me, [run your own copy](#run-your-own-copy) on Cloudflare or with Docker, with a key from a password only you know. Anyone can also run it as a service for other people: see "Running it for other people".
+
+## What you can ask
+
+- "Someone in the class parents group posted the field trip form a few weeks ago. Can you find it?"
+- "Find the link Dana sent about the apartment in the spring."
+- "What did my mom say in her voice note this morning?"
+- "Who's still waiting for a reply from me?"
 - "Summarize what I missed in the family group this week."
 
 ## How it works
