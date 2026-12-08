@@ -32,11 +32,17 @@ import type { AccountRecord } from './vault.js';
 import type { Env } from './index.js';
 
 type Phase = 'idle' | 'connecting' | 'qr' | 'syncing';
-export interface SessionResult { reason: string; added: number; ms: number; failed: boolean }
+/** `running`: the pull is still going in the background; `added` is what arrived so far. */
+export interface SessionResult { reason: string; added: number; ms: number; failed: boolean; running?: boolean }
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
-const PULL_MAX_MS = 60_000;
+/** A pull keeps going in the background this long, held open by the alarm, so a big backlog lands in one go. */
+const PULL_MAX_MS = 3 * 60_000;
+/** How long a caller waits for a pull before getting an answer and a note that it's still running. */
+const ANSWER_MS = 20_000;
+/** How long a caller waits on a pull someone else already started. */
+const JOIN_MS = 2_000;
 const REUPLOAD_WAIT_MS = 30_000;
 /** Largest file get_media hands back. Bigger ones would swamp an agent's context anyway. */
 export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
@@ -214,14 +220,30 @@ export class WhatsAppStore extends DurableObject<Env> {
     }
   }
 
+  /**
+   * A code to type into WhatsApp instead of scanning. WhatsApp only takes the request once it would show a QR code,
+   * so wait for one (the socket may also restart once on the way). One retry if the connection drops mid-request.
+   */
   async requestPairingCode(phone: string) {
-    await this.startPairing();
     const digits = phone.replace(/\D/g, '');
-    for (let i = 0; i < 40 && !this.sock; i++) await new Promise((r) => setTimeout(r, 250));
-    if (!this.sock) throw new Error('socket did not start');
-    await new Promise((r) => setTimeout(r, 1500)); // the code request needs the noise handshake done
-    this.pairingCode = await this.sock.requestPairingCode(digits);
-    return this.pairingCode;
+    if (digits.length < 8 || digits.length > 15) throw new Error('That number looks too short or too long. Include the country code.');
+    await this.startPairing();
+    const ready = async () => {
+      for (let i = 0; i < 80 && !(this.sock && this.qr); i++) await new Promise((r) => setTimeout(r, 250));
+      if (!this.sock || !this.qr) throw new Error('WhatsApp did not answer in time. Try again in a minute.');
+      return this.sock;
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.pairingCode = await (await ready()).requestPairingCode(digits);
+        this.note('pairing code issued');
+        return this.pairingCode;
+      } catch (e: any) {
+        this.note(`pairing code failed: ${e?.message}`);
+        if (attempt >= 1) throw e;
+        this.qr = null; // wait for the next socket to be ready
+      }
+    }
   }
 
   async alarm() {
@@ -328,8 +350,22 @@ export class WhatsAppStore extends DurableObject<Env> {
     if (!this.session) {
       this.session = this.runSession({ pairing: false, maxMs: PULL_MAX_MS, idleMs: 4_000 })
         .finally(() => { this.session = null; });
+      await this.ctx.storage.setAlarm(Date.now() + 50); // the alarm waits on the session, so it outlives this request
     }
     return this.session;
+  }
+
+  /**
+   * Pull, but answer within `waitMs` (less if a pull was already running). A pull that isn't done by then carries on
+   * in the background and the answer says so, with what has arrived so far.
+   */
+  async pullFor(waitMs = ANSWER_MS): Promise<SessionResult> {
+    const joining = Boolean(this.session);
+    const started = Date.now();
+    const session = this.pull();
+    const timeout = new Promise<null>((r) => setTimeout(() => r(null), joining ? Math.min(waitMs, JOIN_MS) : waitMs));
+    const done = await Promise.race([session, timeout]);
+    return done ?? { reason: 'still_running', added: this.sessionAdded, ms: Date.now() - started, failed: false, running: true };
   }
 
   /** Pull if the store is older than maxAgeMs. Returns null if it was fresh enough. */
@@ -337,7 +373,7 @@ export class WhatsAppStore extends DurableObject<Env> {
     if (Date.now() - this.lastPull() < maxAgeMs) return null;
     const f = this.lastFailure();
     if (f && !this.session && Date.now() - f.at < RETRY_MS) throw new Error(`${f.reason}. ${FAILURE_HINT}`);
-    const r = await this.pull();
+    const r = await this.pullFor();
     if (r.failed) throw new Error(`${r.reason}. ${FAILURE_HINT}`);
     return r;
   }

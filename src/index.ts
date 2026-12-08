@@ -230,8 +230,11 @@ const ownerHandler = {
       }
       if (path === '/pair/code' && request.method === 'POST') {
         const { phone } = (await request.json()) as { phone: string };
-        try { return json({ code: await wa.requestPairingCode(phone) }); }
-        catch (e: any) { return json({ error: e?.message ?? 'failed' }, 500); }
+        try { return json({ code: await wa.requestPairingCode(String(phone ?? '')) }); }
+        catch (e: any) {
+          console.error(JSON.stringify({ pairCode: 'failed', error: String(e?.message ?? e).slice(0, 300) })); // no number in the log
+          return json({ error: e?.message ?? 'failed' }, 500);
+        }
       }
       if (path === '/pair/finish' && request.method === 'POST') {
         const { req } = (await request.json()) as { req: string };

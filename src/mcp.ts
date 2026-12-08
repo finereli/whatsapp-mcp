@@ -9,6 +9,9 @@ import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
 
 const STALE_MS = 10 * 60_000;
+/** What an agent hears while a big backlog is still arriving from WhatsApp. */
+const RUNNING_NOTE = (added: number) =>
+  `WhatsApp is still delivering new messages (${added} so far), and the sync carries on in the background for up to 3 minutes. Call sync_now again in a minute to get the rest.`;
 
 const epoch = (s?: string) => {
   if (!s) return undefined;
@@ -72,8 +75,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       if (!(await wa.isPaired())) return `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n`;
       const n = await wa.takeNotice(); // once per account; kept even if the refresh below fails
       if (n) notice = `${n}\n\n`;
-      await wa.pullIfStale(STALE_MS);
-      return notice;
+      const r = await wa.pullIfStale(STALE_MS);
+      return notice + (r?.running ? `(${RUNNING_NOTE(r.added)} What follows may be missing the newest messages.)\n\n` : '');
     } catch (e: any) {
       return notice + `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
     }
@@ -354,9 +357,10 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
     async () => {
       if (!(await wa.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
-      const r = await wa.pull();
+      const r = await wa.pullFor();
       const c = await wa.counts();
       if (r.failed) return { ...text(`Sync failed (${r.reason}). ${FAILURE_HINT} Store holds ${c.messages} messages across ${c.chats} chats.`), isError: true };
+      if (r.running) return text(`${RUNNING_NOTE(r.added)} Store now holds ${c.messages} messages across ${c.chats} chats.`);
       return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
     },
   );

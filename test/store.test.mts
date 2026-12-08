@@ -578,5 +578,25 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   check('and doing it again changes nothing', /WITHOUT ROWID/i.test(master('auth')), null);
 }
 
+// ---------- linking by phone number ----------
+{
+  const { sql } = makeSql();
+  initSchema(sql);
+  const v = new Vault(Buffer.from(crypto.getRandomValues(new Uint8Array(32))));
+  const a = sqliteAuthState(sql, v);
+  check('a fresh account is not linked', !a.isPaired(), null);
+  // what Baileys' requestPairingCode does before anyone types the code
+  a.state.creds.pairingCode = 'ABCD1234';
+  a.state.creds.me = { id: '972500000003@s.whatsapp.net', name: '~' };
+  check('asking for a phone-number code does not count as linked', !a.isPaired(), null);
+  // what pair-success adds
+  (a.state.creds as any).account = { details: Buffer.from('x') };
+  check('the code being accepted does', a.isPaired(), null);
+  const sql2 = makeSql().sql; initSchema(sql2);
+  const b = sqliteAuthState(sql2, v);
+  b.state.creds.me = { id: '972500000004:3@s.whatsapp.net', name: 'old' };
+  check('an older link without the device record still counts', b.isPaired(), null);
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

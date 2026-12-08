@@ -59,8 +59,12 @@ export function sqliteAuthState(sql: SqlStorage, vault: Vault, onPaired: (paired
     },
   };
 
-  // QR pairing never sets `registered` (that's the mobile flow); `me` is the signal
-  const isPaired = () => Boolean(creds.me?.id);
+  // QR pairing never sets `registered` (that's the mobile flow). `me` alone isn't enough either: asking for a
+  // phone-number code sets `me` to that number before anything is linked. A finished link also stores `account`,
+  // WhatsApp's signed record of this device.
+  // `account` settles it; without one, a pending code request (`pairingCode`) means not yet, and anything else (an
+  // older link) still counts as linked.
+  const isPaired = () => Boolean(creds.me?.id && (creds.account || !creds.pairingCode));
   onPaired(isPaired());
 
   return {
