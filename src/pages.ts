@@ -156,7 +156,7 @@ function codeScreen() {
   var first = screen('code',
     '<h1>Link with a phone number</h1>' +
     '<div id="codeArea"><form id="f"><label for="phone">Your WhatsApp number, with country code</label>' +
-    '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+972 50 123 4567" required autofocus>' +
+    '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+ country code, then your number" required autofocus>' +
     '<p id="codeErr" class="err" role="alert" style="margin:10px 0 0"></p><button class="primary" type="submit">Get code</button></form></div>' +
     '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>');
   if (!first) return;
