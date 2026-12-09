@@ -4,6 +4,7 @@ import { initSchema, isLegacy, matches, migrateLegacy, parseQuery, Store } from 
 import { sqliteAuthState } from '../src/auth-state.ts';
 import { decryptMedia } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
+import { fileIssue } from '../src/feedback.ts';
 import { limitsOf, verdict } from '../src/limits.ts';
 import { pullFailed } from '../src/pull-outcome.ts';
 import { decide } from '../src/canary-state.ts';
@@ -596,6 +597,19 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   const b = sqliteAuthState(sql2, v);
   b.state.creds.me = { id: '972500000004:3@s.whatsapp.net', name: 'old' };
   check('an older link without the device record still counts', b.isPaired(), null);
+}
+
+// ---------- agent reports become GitHub issues ----------
+{
+  const real = globalThis.fetch;
+  let sent: any = null;
+  (globalThis as any).fetch = async (url: string, init: any) => { sent = { url, init, body: JSON.parse(init.body) }; return new Response(JSON.stringify({ number: 42, html_url: 'https://github.com/x/y/issues/42' }), { status: 201 }); };
+  const r = await fileIssue({ GITHUB_TOKEN: 't0k' }, { kind: 'bug', title: 'sync_now times out', details: 'Called sync_now at 10:00 UTC, got still_running twice.', origin: 'https://whatsapp.finereli.com' });
+  check('a report opens an issue in the default repo', sent.url === 'https://api.github.com/repos/finereli/whatsapp-mcp/issues' && r.number === 42, sent?.url);
+  check('with the token, a title, labels and a footer', sent.init.headers.authorization === 'Bearer t0k' && sent.body.title === 'Bug: sync_now times out' && sent.body.labels.includes('from-agent') && sent.body.labels.includes('bug') && sent.body.body.includes('send_feedback tool on whatsapp.finereli.com'), sent.body);
+  (globalThis as any).fetch = async () => new Response('no', { status: 403 });
+  check('a refusal from GitHub is an error', await fileIssue({ GITHUB_TOKEN: 't' }, { kind: 'idea', title: 'xxxxx', details: 'y'.repeat(20), origin: 'https://a.b' }).then(() => false, () => true), null);
+  globalThis.fetch = real;
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

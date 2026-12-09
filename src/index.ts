@@ -13,6 +13,7 @@ import { WhatsAppStore } from './whatsapp-do.js';
 import { handleMcp } from './mcp.js';
 import { consentPage, fullPage, loginPage, messagePage, pairPage, waitlistDonePage, waitlistErrorPage } from './pages.js';
 import { limitsOf } from './limits.js';
+import type { FeedbackEnv } from './feedback.js';
 import { notify } from './notify.js';
 import { CANARY_CRON, check, runCanary } from './canary.js';
 import { xHandle } from './ui.js';
@@ -31,7 +32,7 @@ import {
 export { WhatsAppStore };
 export { Registry } from './registry.js';
 
-export interface Env extends AuthEnv {
+export interface Env extends AuthEnv, FeedbackEnv {
   OAUTH_PROVIDER: OAuthHelpers;
   /** Optional secret for machine access to /debug. 32+ random characters. */
   PIN?: string;
@@ -260,6 +261,7 @@ const ownerHandler = {
       if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
       if (url.searchParams.get('u') === 'signups') return json(await registry.days());
       if (url.searchParams.get('u') === 'emails') return json(await registry.emails());
+      if (url.searchParams.get('u') === 'reports') return json(await registry.reports());
       if (url.searchParams.get('u') === 'waitlist') {
         const email = url.searchParams.get('remove');
         if (email && request.method === 'POST') return json({ removed: await registry.unlist(email.toLowerCase()) });

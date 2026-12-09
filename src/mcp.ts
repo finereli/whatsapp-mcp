@@ -2,6 +2,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
+import { DAILY_REPORTS, feedbackRepo, fileIssue } from './feedback.js';
+import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
 import { unlockedStub } from './auth.js';
@@ -41,7 +43,7 @@ const TEXTUAL = /^(text\/|application\/(json|xml|csv)\b)/;
 
 const displayNumber = (jid: string) => (jid.endsWith('@s.whatsapp.net') ? `+${jid.replace('@s.whatsapp.net', '')}` : jid);
 
-function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string) {
+function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string, userId: string) {
   const canTranscribe = Boolean(env.AI);
   const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' });
   const when = (ts: number) => fmt.format(new Date(ts * 1000));
@@ -365,6 +367,34 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
   );
 
+  if (env.GITHUB_TOKEN) server.registerTool(
+    'send_feedback',
+    {
+      description:
+        `Report a bug in this WhatsApp service, or suggest something, to the person who runs it. Use it when something here fails or the user asks for a feature. ` +
+        `Check with the user first. The report becomes a PUBLIC GitHub issue in ${feedbackRepo(env)}, readable by anyone, so include only what is needed to ` +
+        `diagnose it: which tool you called, what you expected, what happened, the exact error text and roughly when. Never include message contents, ` +
+        `names, phone numbers, chat names or anything else personal. The operator can see which account sent it, so you don't need to identify the user. ` +
+        `Up to ${DAILY_REPORTS} reports a day.`,
+      inputSchema: {
+        kind: z.enum(['bug', 'idea']).describe('bug: something is broken. idea: a feature or change request.'),
+        title: z.string().min(5).max(100).describe('One line, like a good issue title'),
+        details: z.string().min(20).max(4000).describe('What happened, or what is wanted and why. Nothing personal.'),
+      },
+    },
+    async ({ kind, title, details }) => {
+      const registry = env.REGISTRY.get(env.REGISTRY.idFromName('seats'));
+      if ((await registry.reportsToday(userId)) >= DAILY_REPORTS) return { ...text(`This account has sent ${DAILY_REPORTS} reports today, the daily limit. Try again tomorrow.`), isError: true };
+      let issue: { number: number; url: string };
+      try { issue = await fileIssue(env, { kind, title, details, origin }); }
+      catch (e: any) { return { ...text(`Could not file the report (${e?.message}). Try again later.`), isError: true }; }
+      await registry.noteReport(userId, issue.number);
+      const email = await registry.email(userId).catch(() => null);
+      await notify(env, `whatsapp-mcp: ${kind} report #${issue.number}`, `${title}\n\n${issue.url}\n\nAccount: ${userId}${email ? ` (${email})` : ''}\nLog: ${origin}/debug?u=${userId}`);
+      return text(`Filed as issue #${issue.number}: ${issue.url}. The operator gets an email about it.`);
+    },
+  );
+
   return server;
 }
 
@@ -373,7 +403,7 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const wa = await unlockedStub(env, who);
-  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone());
+  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who.userId);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);

@@ -14,6 +14,7 @@ export class Registry extends DurableObject {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, joined INTEGER NOT NULL DEFAULT 0, left INTEGER NOT NULL DEFAULT 0)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS emails (user TEXT PRIMARY KEY, email TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (issue INTEGER PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL)`);
   }
 
   count(): number {
@@ -107,6 +108,23 @@ export class Registry extends DurableObject {
   emails(): { email: string; at: string }[] {
     return this.ctx.storage.sql.exec<{ email: string; at: number }>(`SELECT email, at FROM emails ORDER BY at DESC`)
       .toArray().map((r) => ({ email: r.email, at: new Date(r.at).toISOString() }));
+  }
+
+  /** Reports this account filed in the last day, to cap them. */
+  reportsToday(user: string): number {
+    return this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM feedback WHERE user = ? AND at > ?`, user, Date.now() - 86_400_000).toArray()[0].n;
+  }
+
+  /** Which account filed which issue. The public issue doesn't say; this is how the operator finds the account. */
+  noteReport(user: string, issue: number) {
+    this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO feedback (issue, user, at) VALUES (?, ?, ?)`, issue, user, Date.now());
+  }
+
+  /** Every report, newest first, with the account id (for /debug?u=<id>) and the email on file. */
+  reports(): { issue: number; user: string; email: string | null; at: string }[] {
+    return this.ctx.storage.sql.exec<{ issue: number; user: string; email: string | null; at: number }>(
+      `SELECT f.issue, f.user, e.email, f.at FROM feedback f LEFT JOIN emails e ON e.user = f.user ORDER BY f.at DESC`,
+    ).toArray().map((r) => ({ ...r, at: new Date(r.at).toISOString() }));
   }
 
   /** Take someone off the list, e.g. once they've been let in. */
