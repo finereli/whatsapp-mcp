@@ -264,11 +264,11 @@ const authDb = makeSql();
 initSchema(authDb.sql);
 const flags: boolean[] = [];
 const auth = sqliteAuthState(authDb.sql, vault, (p) => flags.push(p));
-await auth.state.keys.set({ session: { '972501234567.0': { secret: 'abc' } as any }, 'pre-key': { '7': { private: Buffer.from('p'), public: Buffer.from('q') } as any } });
+await auth.state.keys.set({ session: { '972501234567.0': { secret: 'sekrit-xyz' } as any }, 'pre-key': { '7': { private: Buffer.from('p'), public: Buffer.from('q') } as any } });
 await auth.saveCreds();
-check('keys round-trip', ((await auth.state.keys.get('session', ['972501234567.0']))['972501234567.0'] as any)?.secret === 'abc');
+check('keys round-trip', ((await auth.state.keys.get('session', ['972501234567.0']))['972501234567.0'] as any)?.secret === 'sekrit-xyz');
 const authRaw = (authDb.db.prepare(`SELECT k, data FROM auth`).all() as any[]).map((r) => r.k + Buffer.from(r.data).toString('latin1')).join();
-check('session keys do not give away who they are for', !authRaw.includes('972501234567') && !authRaw.includes('session') && !authRaw.includes('abc'));
+check('session keys do not give away who they are for', !authRaw.includes('972501234567') && !authRaw.includes('session') && !authRaw.includes('sekrit-xyz')); // not hex, so it can't turn up in a key by chance
 const auth2 = sqliteAuthState(authDb.sql, vault);
 check('creds survive a reload', Object.keys(auth2.state.creds).length > 3 && (auth2.state.creds as any).noiseKey != null);
 check('reporting unpaired when there is no link', flags[0] === false);
