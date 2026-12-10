@@ -233,6 +233,9 @@ export class WhatsAppStore extends DurableObject<Env> {
       if (!this.sock || !this.qr) throw new Error('WhatsApp did not answer in time. Try again in a minute.');
       return this.sock;
     };
+    // a code request that failed earlier leaves its number behind as the account's identity, and then the socket
+    // tries to log in as that number instead of offering a fresh pairing, so start from clean credentials
+    if (!this.auth.isPaired() && this.auth.state.creds.me) this.resetPairing();
     for (let attempt = 0; ; attempt++) {
       try {
         this.pairingCode = await (await ready()).requestPairingCode(digits);
@@ -240,10 +243,18 @@ export class WhatsAppStore extends DurableObject<Env> {
         return this.pairingCode;
       } catch (e: any) {
         this.note(`pairing code failed: ${e?.message}`);
+        if (!this.auth.isPaired()) this.resetPairing();
         if (attempt >= 1) throw e;
-        this.qr = null; // wait for the next socket to be ready
       }
     }
+  }
+
+  /** Forget a half-finished pairing and reconnect with fresh credentials, so WhatsApp offers a new QR. */
+  private resetPairing() {
+    this.auth.clear();
+    this.pairingCode = null;
+    this.qr = null;
+    try { this.sock?.end(undefined); } catch {} // the session reconnects with the cleared credentials
   }
 
   async alarm() {
