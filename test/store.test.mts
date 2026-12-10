@@ -5,6 +5,7 @@ import { sqliteAuthState } from '../src/auth-state.ts';
 import { decryptMedia } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
 import { fileIssue } from '../src/feedback.ts';
+import { mintMediaLink, readMediaLink, readSession } from '../src/auth.ts';
 import { limitsOf, verdict } from '../src/limits.ts';
 import { pullFailed } from '../src/pull-outcome.ts';
 import { decide } from '../src/canary-state.ts';
@@ -610,6 +611,19 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   (globalThis as any).fetch = async () => new Response('no', { status: 403 });
   check('a refusal from GitHub is an error', await fileIssue({ GITHUB_TOKEN: 't' }, { kind: 'idea', title: 'xxxxx', details: 'y'.repeat(20), origin: 'https://a.b' }).then(() => false, () => true), null);
   globalThis.fetch = real;
+}
+
+// ---------- a link to one file ----------
+{
+  const kv = new Map<string, string>();
+  const env: any = { OAUTH_KV: { put: async (k: string, v: string) => { kv.set(k, v); }, get: async (k: string) => kv.get(k) ?? null } };
+  const dek = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
+  const token = await mintMediaLink(env, { userId: 'u1', dek }, '123@g.us', 'MSGID');
+  const got = await readMediaLink(env, token);
+  check('a media link opens its one file', got?.chat === '123@g.us' && got?.id === 'MSGID' && got?.who.userId === 'u1' && got?.who.dek.equals(dek), got);
+  check('and is not a session: it opens no dashboard', (await readSession(env, token)) === null, null);
+  check('the stored record holds no key in the clear', ![...kv.values()].join().includes(dek.toString('base64')), null);
+  check('a made-up link opens nothing', (await readMediaLink(env, token.slice(0, -2) + 'zz')) === null, null);
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

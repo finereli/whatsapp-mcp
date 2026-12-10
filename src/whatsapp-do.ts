@@ -415,6 +415,14 @@ export class WhatsAppStore extends DurableObject<Env> {
    * Download one message's file. WhatsApp keeps a file on its servers for a few weeks; after that the phone is
    * asked to upload it again, which needs the phone online and still holding it. The bytes are returned, never kept.
    */
+  /** What a message's file is, from what was stored with the message: no download. */
+  mediaInfo(chat: string, id: string): { ok: true; kind: MediaKind; mime: string; name?: string; size?: number } | { ok: false; error: string } {
+    const m = this.store.media(chat, id);
+    if (!m) return { ok: false, error: 'there is no message with that id in that chat' };
+    if (!m.ref) return { ok: false, error: 'that message has no file this server can fetch' };
+    return { ok: true, kind: m.ref.k, mime: m.ref.mime ?? 'application/octet-stream', ...(m.ref.name ? { name: m.ref.name } : {}), ...(m.ref.len ? { size: m.ref.len } : {}) };
+  }
+
   async fetchMedia(chat: string, id: string): Promise<
     { ok: true; kind: MediaKind; mime: string; name?: string; data: string; size: number; reuploaded: boolean } | { ok: false; error: string }
   > {

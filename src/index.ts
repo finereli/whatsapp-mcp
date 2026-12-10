@@ -25,7 +25,7 @@ import { privacyPage } from './privacy.js';
 import { tosPage } from './tos.js';
 import {
   accountStub, signupLimitOf, COOKIE_SECONDS, isSingleUser, mintSession, NOT_SET_UP, seatRegistry, serverMode, PAGE_SECONDS, peekPending, readSession, sessionCookie, SESSION_COOKIE,
-  loginServiceUrl, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending, unlockedStub,
+  loginServiceUrl, readMediaLink, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending, unlockedStub,
   type AuthEnv, type Identity,
 } from './auth.js';
 
@@ -255,6 +255,25 @@ const ownerHandler = {
     }
 
     // What a deployment's operator can see without anyone's key: whether a session is running, and its log.
+    // One file, from a link get_media handed an agent. The link opens that file for a few minutes and nothing else.
+    if (path.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const link = await readMediaLink(env, path.slice('/media/'.length));
+      if (!link) return plain('Link expired', 'This download link has expired. Ask your assistant for the file again.', 404);
+      const r = await (await unlockedStub(env, link.who)).fetchMedia(link.chat, link.id);
+      if (!r.ok) return plain('Could not get that file', r.error, 502);
+      const ext = (r.mime.split(';')[0].split('/')[1] ?? 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
+      const name = r.name || `whatsapp-${r.kind}.${ext}`;
+      // a file someone sent is not ours to run: anything a browser could execute is downloaded, never shown, and the
+      // sandbox stops scripts in whatever is shown
+      const risky = /html|svg|xml|javascript|ecmascript/i.test(r.mime);
+      return new Response(request.method === 'HEAD' ? null : Buffer.from(r.data, 'base64'), { headers: {
+        'content-type': risky ? 'application/octet-stream' : r.mime, 'content-length': String(r.size), 'cache-control': 'private, no-store',
+        'content-disposition': `${risky ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; media-src 'self'", 'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+      } });
+    }
+
     if (path === '/debug') {
       if (!pinOk(request, env)) return new Response('unauthorized', { status: 401 });
       const registry = seatRegistry(env);

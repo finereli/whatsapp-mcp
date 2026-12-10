@@ -195,6 +195,30 @@ export async function readSession(env: AuthEnv, token: string | undefined): Prom
   return dek ? { userId: u, dek } : null;
 }
 
+// ---------- links to one file ----------
+
+const MEDIA_KEY = 'media:';
+export const MEDIA_LINK_SECONDS = 10 * 60;
+
+/**
+ * A link that downloads one message's file for a few minutes and opens nothing else: no dashboard, no other file.
+ * It carries the key the same way a session does, wrapped under the token, since the file is fetched and decrypted on
+ * request.
+ */
+export async function mintMediaLink(env: AuthEnv, who: Identity, chat: string, id: string): Promise<string> {
+  const { token, id: tid } = newToken();
+  await env.OAUTH_KV.put(MEDIA_KEY + tid, JSON.stringify({ u: who.userId, k: wrapForToken(token, who.dek), c: chat, i: id }), { expirationTtl: MEDIA_LINK_SECONDS });
+  return token;
+}
+
+export async function readMediaLink(env: AuthEnv, token: string): Promise<{ who: Identity; chat: string; id: string } | null> {
+  const raw = await env.OAUTH_KV.get(MEDIA_KEY + tokenId(token));
+  if (!raw) return null;
+  const { u, k, c, i } = JSON.parse(raw) as { u: string; k: string; c: string; i: string };
+  const dek = unwrapForToken(token, k);
+  return dek ? { who: { userId: u, dek }, chat: c, id: i } : null;
+}
+
 // ---------- the browser ----------
 
 export const SESSION_COOKIE = 'wa_session';

@@ -6,7 +6,7 @@ import { DAILY_REPORTS, feedbackRepo, fileIssue } from './feedback.js';
 import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
-import { unlockedStub } from './auth.js';
+import { mintMediaLink, unlockedStub } from './auth.js';
 import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
 
@@ -43,7 +43,8 @@ const TEXTUAL = /^(text\/|application\/(json|xml|csv)\b)/;
 
 const displayNumber = (jid: string) => (jid.endsWith('@s.whatsapp.net') ? `+${jid.replace('@s.whatsapp.net', '')}` : jid);
 
-function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string, userId: string) {
+function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string, who: McpProps) {
+  const userId = who.userId;
   const canTranscribe = Boolean(env.AI);
   const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' });
   const when = (ts: number) => fmt.format(new Date(ts * 1000));
@@ -201,8 +202,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     {
       description:
         'Fetch the file behind a photo, sticker, voice note, audio, video or document. Take `message_id` from the "(media id: ...)" in get_messages or ' +
-        'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, audio as audio, ' +
-        'text documents as text, and other files (PDFs, videos) as an embedded file. Files over 10 MB are refused. ' +
+        'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, short audio as ' +
+        'audio, small text documents as text. Videos, PDFs and other large files come back as a download link that works for 10 minutes, because passing ' +
+        'the file itself would fill the conversation: give the link to the user, or fetch it if you can read files from the web. Files over 10 MB are refused. ' +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
       inputSchema: {
@@ -214,6 +216,16 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     async ({ chat, message_id }) => {
       const c = await oneChat(chat);
       if ('error' in c) return text(c.error);
+      const info = await wa.mediaInfo(c.jid, message_id);
+      if (!info.ok) return { content: [{ type: 'text' as const, text: `Could not get that file: ${info.error}.` }], isError: true };
+      const how = embeddable(info.kind, info.mime.split(';')[0].trim(), info.size) ? 'embed' : 'link';
+      console.log(JSON.stringify({ media: info.kind, kb: info.size ? Math.ceil(info.size / 1024) : null, how })); // what people fetch; no names or content
+      if (how === 'link') {
+        const token = await mintMediaLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, c.jid, message_id);
+        const about = `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${info.mime.split(';')[0].trim()}${info.size ? `, ${Math.ceil(info.size / 1024)} KB` : ''}`;
+        const extra = info.kind === 'audio' && canTranscribe ? ' For what it says, use transcribe_audio instead.' : '';
+        return text(`${about}. Too big to pass into this conversation, so here is a link that downloads it for the next 10 minutes: ${origin}/media/${token}${extra}`);
+      }
       const r = await wa.fetchMedia(c.jid, message_id);
       if (!r.ok) return { content: [{ type: 'text' as const, text: `Could not get that file: ${r.error}.` }], isError: true };
       const mime = r.mime.split(';')[0].trim();
@@ -367,6 +379,14 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
   );
 
+  /** Small, model-readable files go in the result; anything that would flood the conversation goes by link. */
+  function embeddable(kind: string, mime: string, size?: number) {
+    if (kind === 'image' || kind === 'sticker') return !size || size <= 3 * 1024 * 1024;
+    if (kind === 'audio') return Boolean(size) && size! <= 1024 * 1024;
+    if (TEXTUAL.test(mime)) return Boolean(size) && size! <= 200 * 1024;
+    return false; // videos, PDFs, everything else
+  }
+
   if (env.GITHUB_TOKEN) server.registerTool(
     'send_feedback',
     {
@@ -403,7 +423,7 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const wa = await unlockedStub(env, who);
-  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who.userId);
+  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);
