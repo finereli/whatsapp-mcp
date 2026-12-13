@@ -46,6 +46,8 @@ const JOIN_MS = 2_000;
 const REUPLOAD_WAIT_MS = 30_000;
 /** Largest file get_media hands back. Bigger ones would swamp an agent's context anyway. */
 export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+/** A download link carries no file through the conversation, so it can take bigger ones; the object holds the file twice while decrypting it. */
+export const LINK_MAX_BYTES = 25 * 1024 * 1024;
 
 const show = (x: unknown): string =>
   x instanceof Error ? `${x.name}: ${x.message}` : typeof x === 'string' ? x : JSON.stringify(x, (_k, v) => (v instanceof Error ? `${v.name}: ${v.message}` : v));
@@ -421,6 +423,16 @@ export class WhatsAppStore extends DurableObject<Env> {
     if (!m) return { ok: false, error: 'there is no message with that id in that chat' };
     if (!m.ref) return { ok: false, error: 'that message has no file this server can fetch' };
     return { ok: true, kind: m.ref.k, mime: m.ref.mime ?? 'application/octet-stream', ...(m.ref.name ? { name: m.ref.name } : {}), ...(m.ref.len ? { size: m.ref.len } : {}) };
+  }
+
+  /** The file itself, for a download link: raw bytes rather than base64, up to LINK_MAX_BYTES. */
+  async fetchMediaFile(chat: string, id: string): Promise<
+    { ok: true; kind: MediaKind; mime: string; name?: string; bytes: Uint8Array; size: number } | { ok: false; error: string }
+  > {
+    const got = await this.mediaBytes(chat, id, LINK_MAX_BYTES);
+    if (!got.ok) return got;
+    const { ref, bytes } = got;
+    return { ok: true, kind: ref.k, mime: ref.mime ?? 'application/octet-stream', ...(ref.name ? { name: ref.name } : {}), bytes, size: bytes.length };
   }
 
   async fetchMedia(chat: string, id: string): Promise<

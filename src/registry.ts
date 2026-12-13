@@ -104,6 +104,12 @@ export class Registry extends DurableObject {
     this.ctx.storage.sql.exec(`DELETE FROM emails WHERE user = ?`, user);
   }
 
+  /** The same, with the account id each belongs to (for /debug: matching logs to an address). */
+  emailsWithUsers(): { user: string; email: string; at: string }[] {
+    return this.ctx.storage.sql.exec<{ user: string; email: string; at: number }>(`SELECT user, email, at FROM emails ORDER BY at DESC`)
+      .toArray().map((r) => ({ user: r.user, email: r.email, at: new Date(r.at).toISOString() }));
+  }
+
   /** Every stored email, newest first, for the operator. */
   emails(): { email: string; at: string }[] {
     return this.ctx.storage.sql.exec<{ email: string; at: number }>(`SELECT email, at FROM emails ORDER BY at DESC`)

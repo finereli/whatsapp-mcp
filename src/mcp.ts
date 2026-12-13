@@ -6,6 +6,7 @@ import { DAILY_REPORTS, feedbackRepo, fileIssue } from './feedback.js';
 import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
+import { LINK_MAX_BYTES } from './whatsapp-do.js';
 import { mintMediaLink, unlockedStub } from './auth.js';
 import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
@@ -204,7 +205,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         'Fetch the file behind a photo, sticker, voice note, audio, video or document. Take `message_id` from the "(media id: ...)" in get_messages or ' +
         'search_messages, and `chat` from the same place (the chat you read, or the jid after "in"). Images and stickers come back as images, short audio as ' +
         'audio, small text documents as text. Videos, PDFs and other large files come back as a download link that works for 10 minutes, because passing ' +
-        'the file itself would fill the conversation: give the link to the user, or fetch it if you can read files from the web. Files over 10 MB are refused. ' +
+        'the file itself would fill the conversation: give the link to the user, or fetch it if you can read files from the web. Files over 25 MB can only be opened in WhatsApp. ' +
         "WhatsApp keeps files for a few weeks; for older ones the phone is asked to upload the file again, which only works while it is online and still has it." +
         (canTranscribe ? ' For what a voice note says, transcribe_audio is cheaper than fetching the audio.' : ''),
       inputSchema: {
@@ -220,6 +221,10 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       if (!info.ok) return { content: [{ type: 'text' as const, text: `Could not get that file: ${info.error}.` }], isError: true };
       const how = embeddable(info.kind, info.mime.split(';')[0].trim(), info.size) ? 'embed' : 'link';
       console.log(JSON.stringify({ media: info.kind, kb: info.size ? Math.ceil(info.size / 1024) : null, how })); // what people fetch; no names or content
+      if (how === 'link' && info.size && info.size > LINK_MAX_BYTES) {
+        const mb = (info.size / 1048576).toFixed(1);
+        return text(`${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mb} MB: bigger than the ${LINK_MAX_BYTES / 1048576} MB this server can fetch. The user can open it in WhatsApp on their phone.`);
+      }
       if (how === 'link') {
         const token = await mintMediaLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, c.jid, message_id);
         const about = `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${info.mime.split(';')[0].trim()}${info.size ? `, ${Math.ceil(info.size / 1024)} KB` : ''}`;

@@ -259,14 +259,17 @@ const ownerHandler = {
     if (path.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
       const link = await readMediaLink(env, path.slice('/media/'.length));
       if (!link) return plain('Link expired', 'This download link has expired. Ask your assistant for the file again.', 404);
-      const r = await (await unlockedStub(env, link.who)).fetchMedia(link.chat, link.id);
-      if (!r.ok) return plain('Could not get that file', r.error, 502);
+      const r = await (await unlockedStub(env, link.who)).fetchMediaFile(link.chat, link.id);
+      if (!r.ok) {
+        console.error(JSON.stringify({ mediaLink: 'failed', error: r.error.slice(0, 200) })); // why, never which file
+        return plain('Could not get that file', `${r.error}.`, 502);
+      }
       const ext = (r.mime.split(';')[0].split('/')[1] ?? 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
       const name = r.name || `whatsapp-${r.kind}.${ext}`;
       // a file someone sent is not ours to run: anything a browser could execute is downloaded, never shown, and the
       // sandbox stops scripts in whatever is shown
       const risky = /html|svg|xml|javascript|ecmascript/i.test(r.mime);
-      return new Response(request.method === 'HEAD' ? null : Buffer.from(r.data, 'base64'), { headers: {
+      return new Response(request.method === 'HEAD' ? null : r.bytes, { headers: {
         'content-type': risky ? 'application/octet-stream' : r.mime, 'content-length': String(r.size), 'cache-control': 'private, no-store',
         'content-disposition': `${risky ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
         'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; media-src 'self'", 'x-content-type-options': 'nosniff',
@@ -279,7 +282,10 @@ const ownerHandler = {
       const registry = seatRegistry(env);
       if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
       if (url.searchParams.get('u') === 'signups') return json(await registry.days());
-      if (url.searchParams.get('u') === 'emails') return json(await registry.emails());
+      if (url.searchParams.get('u') === 'emails') {
+        // with each account's object id, which is what Cloudflare's logs and analytics show
+        return json((await registry.emailsWithUsers()).map((r) => ({ email: r.email, at: r.at, user: r.user, object: env.WA.idFromName(r.user).toString() })));
+      }
       if (url.searchParams.get('u') === 'reports') return json(await registry.reports());
       if (url.searchParams.get('u') === 'waitlist') {
         const email = url.searchParams.get('remove');
