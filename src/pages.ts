@@ -148,7 +148,8 @@ function qrScreen() {
     '<h1>Link your phone</h1>' +
     '<div class="link"><div class="qr" id="qr"><div class="qr-wait">Connecting to WhatsApp...</div></div>' +
     howto(['Open WhatsApp on your phone', 'Go to Settings, then Linked Devices', 'Tap Link a Device and scan this code']) + '</div>' +
-    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>')) return;
+    '<p class="muted">The code refreshes by itself. <button class="text" id="switch" type="button">Use a phone number instead</button></p>' + LEAVE)) return;
+  wireErase();
   el('switch').onclick = function () { mode = 'code'; shownCode = null; };
 }
 
@@ -158,8 +159,9 @@ function codeScreen() {
     '<div id="codeArea"><form id="f"><label for="phone">Your WhatsApp number, with country code</label>' +
     '<input id="phone" inputmode="tel" autocomplete="tel" placeholder="+ country code, then your number" required autofocus>' +
     '<p id="codeErr" class="err" role="alert" style="margin:10px 0 0"></p><button class="primary" type="submit">Get code</button></form></div>' +
-    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>');
+    '<p class="muted" style="margin-top:22px"><button class="text" id="switch" type="button">Scan a QR code instead</button></p>' + LEAVE);
   if (!first) return;
+  wireErase();
   el('switch').onclick = function () { mode = 'qr'; };
   el('f').onsubmit = function (e) {
     e.preventDefault();
@@ -201,6 +203,9 @@ function rejectedScreen(s) {
     '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my account</button><a href="/signout">Sign out</a></div></div>')) return;
   wireErase();
 }
+
+// someone who never finishes linking can still leave without asking anyone
+var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
 
 function wireErase() {
   el('erase').onclick = function () {

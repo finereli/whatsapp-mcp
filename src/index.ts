@@ -113,6 +113,27 @@ async function proceed(env: Env, pendingId: string, who: Identity, email?: strin
   return remember(html(pairPage(pageToken, pending.oauth ? b64(pending.oauth) : null, email === undefined ? await emailOnFile(env, who) : (email ?? ''))));
 }
 
+/**
+ * Delete an account and everything tied to it: stored messages, names, keys, the WhatsApp link (unlinked on
+ * WhatsApp's side when possible), its seat, its email, and every agent connection. Needs no key, because nothing
+ * here has to be read first. Used by "Delete my data" and by the operator for a deletion request.
+ */
+async function eraseAccount(env: Env, userId: string) {
+  const stub = accountStub(env, userId);
+  const had = Boolean((await stub.account()).record);
+  await stub.destroy();
+  if (had && serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
+  if (serverMode(env) === 'multi') await seatRegistry(env).forget(userId).catch((e: unknown) => console.error('forget email failed', e));
+  let grants = 0; // agents that were connected can't reach a store that no longer exists
+  for (let cursor: string | undefined; ; ) {
+    const page = await env.OAUTH_PROVIDER.listUserGrants(userId, { cursor });
+    for (const g of page.items) { await env.OAUTH_PROVIDER.revokeGrant(g.id, userId); grants++; }
+    if (!page.cursor) break;
+    cursor = page.cursor;
+  }
+  return { erased: had, grantsRevoked: grants };
+}
+
 /** Tell the operator about every hundredth signup, when signups get close to the cap, and when they hit it. */
 async function milestone(env: Env, taken: number, limit: number, signups: number) {
   if (signups > 0 && signups % 100 === 0) await notify(env, `whatsapp-mcp: ${signups} signups`, `${signups} accounts have been made so far, ${taken} of them still here${limit ? `, out of ${limit} seats` : ''}.`);
@@ -215,18 +236,7 @@ const ownerHandler = {
         return json({ ok: true });
       }
       if (path === '/pair/delete' && request.method === 'POST') {
-        await wa.destroy();
-        if (!single) {
-          noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
-          await seatRegistry(env).forget(who.userId).catch((e: unknown) => console.error('forget email failed', e));
-        }
-        // agents that were connected can't reach a store that no longer exists
-        for (let cursor: string | undefined; ; ) {
-          const page = await env.OAUTH_PROVIDER.listUserGrants(who.userId, { cursor });
-          for (const g of page.items) await env.OAUTH_PROVIDER.revokeGrant(g.id, who.userId);
-          if (!page.cursor) break;
-          cursor = page.cursor;
-        }
+        await eraseAccount(env, who.userId);
         return json({ ok: true }, 200);
       }
       if (path === '/pair/code' && request.method === 'POST') {
@@ -287,6 +297,12 @@ const ownerHandler = {
         return json((await registry.emailsWithUsers()).map((r) => ({ email: r.email, at: r.at, user: r.user, object: env.WA.idFromName(r.user).toString() })));
       }
       if (url.searchParams.get('u') === 'reports') return json(await registry.reports());
+      // someone who asked by email to be deleted: the same erase as their own "Delete my data", run by the operator
+      if (url.searchParams.get('erase') === '1' && request.method === 'POST') {
+        const u = url.searchParams.get('u') ?? '';
+        if (!/^[0-9a-f]{32}$/.test(u)) return json({ error: 'u must be an account id' }, 400);
+        return json(await eraseAccount(env, u));
+      }
       if (url.searchParams.get('u') === 'waitlist') {
         const email = url.searchParams.get('remove');
         if (email && request.method === 'POST') return json({ removed: await registry.unlist(email.toLowerCase()) });
