@@ -626,5 +626,28 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   check('a made-up link opens nothing', (await readMediaLink(env, token.slice(0, -2) + 'zz')) === null, null);
 }
 
+// ---------- what's new since a cursor ----------
+{
+  const { sql: wsql } = makeSql();
+  initSchema(wsql);
+  const ws = new Store(wsql, (fn) => fn(), vault);
+  const A = '972540000001@s.whatsapp.net', G = '120399@g.us';
+  const now = 1_800_000_000;
+  ws.ingestMessages([M('n1', A, now - 100, 'first'), M('n2', G, now - 90, 'group one', false, { key: { participant: A } }), M('n3', G, now - 80, 'group two', false, { key: { participant: A } })]);
+  const r1 = ws.whatsNew({ since: now - 3600, perChat: 5, maxChats: 20 });
+  check('without a cursor it covers the time window', r1.total === 3 && r1.chats.length === 2, r1);
+  check('most recently active chat first, messages oldest first', r1.chats[0].count === 2 && r1.chats[0].messages[0].body === 'group one' && r1.chats[0].group, r1.chats[0]);
+  const c = r1.cursor;
+  check('nothing new right after', ws.whatsNew({ after: c, perChat: 5, maxChats: 20 }).total === 0, null);
+  // a backlog delivered late: sent long before the cursor was taken, arrives after it
+  const reaction = { key: { id: 'r9', remoteJid: A, fromMe: false }, messageTimestamp: now, message: { reactionMessage: { key: { id: 'n1' }, text: '👍', senderTimestampMs: now * 1000 } } } as any;
+  ws.ingestMessages([M('late', A, now - 50_000, 'sent yesterday, delivered now'), M('n4', G, now - 10, 'group three', false, { key: { participant: A } }), reaction]);
+  const r2 = ws.whatsNew({ after: c, perChat: 5, maxChats: 20 });
+  check('after the cursor: only what arrived since, even a late backlog', r2.total === 2 && r2.chats.flatMap((x) => x.messages.map((m) => m.body)).sort().join('|') === 'group three|sent yesterday, delivered now', r2);
+  check('reactions are left out', !r2.chats.some((x) => x.messages.some((m) => m.type === 'reaction')), null);
+  const r3 = ws.whatsNew({ since: now - 3600, perChat: 1, maxChats: 1 });
+  check('per-chat and chat limits, with the rest counted', r3.chats.length === 1 && r3.chats[0].messages.length === 1 && r3.rest.length === 1, r3);
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

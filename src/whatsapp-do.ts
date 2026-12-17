@@ -409,6 +409,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   counts() { return this.store.counts(); }
   unnamedChats(limit: number) { return this.store.unnamedChats(limit); }
   unanswered(o: Parameters<Store['unanswered']>[0]) { return this.store.unanswered(o); }
+  whatsNew(o: Parameters<Store['whatsNew']>[0]) { return this.store.whatsNew(o); }
   setNames(rows: { jid: string; name: string }[]) { return this.store.setCustomNames(rows); }
 
   // ---------- media ----------

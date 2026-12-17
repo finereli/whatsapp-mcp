@@ -190,6 +190,44 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
   );
 
+  server.registerTool(
+    'whats_new',
+    {
+      description:
+        'Messages that arrived since you last checked, across all chats, groups included, most recently active first, with the latest few from each. ' +
+        'The answer ends with a cursor: pass it next time to get only what arrived after this call, with no repeats and nothing skipped, even when ' +
+        'WhatsApp delivers a backlog late. Without a cursor it covers the last `hours` (default 24). Use it for regular check-ins, such as ' +
+        'keeping a list of what needs a reply, instead of reading every chat. Reactions are left out.',
+      inputSchema: {
+        cursor: z.string().optional().describe('The cursor from your last whats_new call'),
+        hours: z.number().int().min(1).max(168).default(24).describe('Without a cursor: how far back to look'),
+        per_chat: z.number().int().min(1).max(30).default(5).describe('Latest messages to show from each chat'),
+        max_chats: z.number().int().min(1).max(50).default(20),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ cursor, hours, per_chat, max_chats }) => {
+      const note = await fresh();
+      const after = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : undefined;
+      if (cursor && after === undefined) return { ...text(`"${cursor}" isn't a cursor from whats_new. Leave it out to look back by hours.`), isError: true };
+      const since = Math.floor(Date.now() / 1000) - hours * 3600;
+      const r = (await wa.whatsNew({ after, since, perChat: per_chat, maxChats: max_chats })) as {
+        cursor: number; total: number; rest: { name: string; count: number }[];
+        chats: { jid: string; name: string; group: boolean; count: number; messages: Record<string, any>[] }[];
+      };
+      const next = `Next time, pass cursor "c${r.cursor}" to get only what arrives after this.`;
+      const span = after !== undefined ? 'since your last check' : `in the last ${hours} hours`;
+      if (!r.total) return text(note + `Nothing new ${span}. ${next}`);
+      const blocks = r.chats.map((c) => {
+        const head = `## ${c.name}${c.group ? ' [group]' : ''} | ${c.count} new | ${c.jid}`;
+        const older = c.count > c.messages.length ? `(${c.count - c.messages.length} earlier new messages not shown; get_messages has them)\n` : '';
+        return head + '\n' + older + c.messages.map((m) => `[${when(m.ts)}] ${m.sender}: ${m.body}${mediaTag(m, c.jid)}`).join('\n');
+      });
+      const rest = r.rest.length ? `\n\n${r.rest.length} more chats with new messages: ${r.rest.map((x) => `${x.name} (${x.count})`).join(', ')}` : '';
+      return text(note + `${r.total} new messages in ${r.chats.length + r.rest.length} chats ${span}.\n\n${blocks.join('\n\n')}${rest}\n\n${next}`);
+    },
+  );
+
   /** A chat for the media tools: a jid as shown, or a name that matches exactly one chat. */
   const oneChat = async (chat: string): Promise<{ jid: string } | { error: string }> => {
     const m = (await wa.resolveChat(chat)) as { jid: string; name: string }[];

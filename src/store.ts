@@ -816,6 +816,52 @@ export class Store {
     return out.sort((a, b) => b.last_ts - a.last_ts).slice(0, opts.limit);
   }
 
+  /**
+   * Messages that arrived since a cursor, grouped by chat, most recently active first. The cursor is SQLite's rowid, which counts
+   * arrivals, so a backlog WhatsApp delivers late still shows up once, where a timestamp would skip it. Without a
+   * cursor it falls back to messages sent in the last `since` seconds. Reactions are left out.
+   * (If the newest message is deleted, SQLite can hand its rowid to the next one; that one message could be missed.)
+   */
+  whatsNew(opts: { after?: number; since?: number; perChat: number; maxChats: number }) {
+    const s = this.snapshot();
+    const cursor = this.sql.exec<{ n: number | null }>(`SELECT MAX(rowid) AS n FROM messages`).toArray()[0]?.n ?? 0;
+    type Group = { cid: string; count: number; last: number };
+    let groups: Group[];
+    let rowsFor: (cid: string) => { id: string; ts: number; from_me: number; sender: string | null; type: string; data: ArrayBuffer }[];
+    if (opts.after !== undefined) {
+      const after = opts.after;
+      groups = this.sql.exec<{ chat: string; n: number; last: number }>(
+        `SELECT chat, COUNT(*) AS n, MAX(ts) AS last FROM messages WHERE rowid > ? AND type != 'reaction' GROUP BY chat`, after,
+      ).toArray().map((r) => ({ cid: r.chat, count: r.n, last: r.last }));
+      rowsFor = (cid) => this.sql.exec<any>(
+        `SELECT id, ts, from_me, sender, type, data FROM messages WHERE rowid > ? AND chat = ? AND type != 'reaction' ORDER BY rowid DESC LIMIT ?`, after, cid, opts.perChat,
+      ).toArray();
+    } else {
+      const since = opts.since ?? 0;
+      groups = [];
+      for (const [cid, st] of this.chatStats()) {
+        if (st.last < since) continue;
+        const n = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE chat = ? AND ts >= ? AND type != 'reaction'`, cid, since).toArray()[0].n;
+        if (n) groups.push({ cid, count: n, last: st.last });
+      }
+      rowsFor = (cid) => this.sql.exec<any>(
+        `SELECT id, ts, from_me, sender, type, data FROM messages WHERE chat = ? AND ts >= ? AND type != 'reaction' ORDER BY ts DESC LIMIT ?`, cid, since, opts.perChat,
+      ).toArray();
+    }
+    groups.sort((a, b) => b.last - a.last);
+    const shown = groups.slice(0, opts.maxChats).map((g) => {
+      const rec = s.chats.get(g.cid);
+      const jid = rec?.jid ?? g.cid;
+      const messages = rowsFor(g.cid).reverse().map((r) => {
+        const blob = this.vault.open<MsgBlob>(r.data, MSG);
+        return { id: r.id, ts: r.ts, sender: this.senderLabel(r, blob, s), type: r.type, body: blob.b, media: Boolean(blob.m) };
+      });
+      return { jid, name: this.nameOf(jid, s).name, group: Boolean(rec?.group), count: g.count, messages };
+    });
+    const rest = groups.slice(opts.maxChats).map((g) => ({ name: this.nameOf(s.chats.get(g.cid)?.jid ?? g.cid, s).name, count: g.count }));
+    return { cursor, total: groups.reduce((n, g) => n + g.count, 0), chats: shown, rest };
+  }
+
   private blobOf(chat: string, id: string): { cid: string; ts: number; blob: MsgBlob } | null {
     const cid = this.pj(chat);
     const r = this.sql.exec<{ ts: number; data: ArrayBuffer }>(`SELECT ts, data FROM messages WHERE chat = ? AND id = ?`, cid, id).toArray()[0];
