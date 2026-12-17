@@ -77,8 +77,14 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     let notice = '';
     try {
       if (!(await wa.isPaired())) return `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n`;
-      const n = await wa.takeNotice(); // once per account; kept even if the refresh below fails
-      if (n) notice = `${n}\n\n`;
+      // once per account, and kept even if the refresh below fails. Asking the registry for an email happens only
+      // when a notice is due, so it's one call per account, not one per tool call.
+      const n = await wa.pendingNotice();
+      if (n) {
+        const emailed = n.skipIfEmail && (await env.REGISTRY.get(env.REGISTRY.idFromName('seats')).email(userId).catch(() => null));
+        await wa.markNotice();
+        if (!emailed) notice = `${n.text}\n\n`;
+      }
       const r = await wa.pullIfStale(STALE_MS);
       return notice + (r?.running ? `(${RUNNING_NOTE(r.added)} What follows may be missing the newest messages.)\n\n` : '');
     } catch (e: any) {

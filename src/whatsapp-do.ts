@@ -135,13 +135,15 @@ export class WhatsAppStore extends DurableObject<Env> {
   timezone(): string { return this.meta('tz') ?? 'UTC'; }
 
   /** The operator's current notice, once per account (see notice.ts); null if there is none or it was shown. */
-  takeNotice(now = Date.now()): string | null {
+  /** The operator's current notice if this account hasn't had it yet (see notice.ts). Marking it is separate, below. */
+  pendingNotice(now = Date.now()): { text: string; skipIfEmail: boolean } | null {
     if (!NOTICE.text || now > NOTICE.until || this.meta('notice') === NOTICE.id) return null;
     const created = this.account().record?.created ?? 0;
     if (!created || created >= NOTICE.accountsBefore) return null;
-    this.setMeta('notice', NOTICE.id);
-    return NOTICE.text;
+    return { text: NOTICE.text, skipIfEmail: Boolean((NOTICE as { skipIfEmail?: boolean }).skipIfEmail) };
   }
+  /** This account has had the current notice, shown or skipped. */
+  markNotice() { this.setMeta('notice', NOTICE.id); }
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
