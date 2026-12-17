@@ -25,7 +25,7 @@ import { privacyPage } from './privacy.js';
 import { tosPage } from './tos.js';
 import {
   accountStub, signupLimitOf, COOKIE_SECONDS, isSingleUser, mintSession, NOT_SET_UP, seatRegistry, serverMode, PAGE_SECONDS, peekPending, readSession, sessionCookie, SESSION_COOKIE,
-  loginServiceUrl, readMediaLink, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending, unlockedStub,
+  loginServiceUrl, MAX_NUMBERS, numberStub, unlockedNumber, readMediaLink, redeemLoginCode, signIn, signInWithLogin, startSignIn, takePending, unlockedStub,
   type AuthEnv, type Identity,
 } from './auth.js';
 
@@ -118,9 +118,17 @@ async function proceed(env: Env, pendingId: string, who: Identity, email?: strin
  * WhatsApp's side when possible), its seat, its email, and every agent connection. Needs no key, because nothing
  * here has to be read first. Used by "Delete my data" and by the operator for a deletion request.
  */
-async function eraseAccount(env: Env, userId: string) {
+async function eraseAccount(env: Env, userId: string, dek?: Buffer) {
   const stub = accountStub(env, userId);
   const had = Boolean((await stub.account()).record);
+  // extra numbers first: the list of them lives on the main object, which is erased below. With the person's key,
+  // each is unlocked first so it also unlinks on WhatsApp's side; the operator's erase has no key and skips that.
+  if (had) for (const n of await stub.numbers()) {
+    if (n.slot === 1) continue;
+    const s = dek ? await unlockedNumber(env, { userId, dek }, n.slot).catch(() => numberStub(env, userId, n.slot)) : numberStub(env, userId, n.slot);
+    await s.destroy();
+    if (serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release());
+  }
   await stub.destroy();
   if (had && serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
   if (serverMode(env) === 'multi') await seatRegistry(env).forget(userId).catch((e: unknown) => console.error('forget email failed', e));
@@ -225,7 +233,45 @@ const ownerHandler = {
     if (path.startsWith('/pair/')) {
       const who = await readSession(env, bearer(request));
       if (!who) return json({ error: 'unauthorized' }, 401);
-      const wa = await unlockedStub(env, who);
+      const main = accountStub(env, who.userId);
+
+      // a person's numbers: list, add, rename, remove (see "more than one WhatsApp number" in whatsapp-do.ts)
+      if (path === '/pair/numbers' && request.method === 'GET') {
+        const list = await main.numbers();
+        const out = [];
+        for (const n of list) out.push({ ...n, paired: await numberStub(env, who.userId, n.slot).isPaired().catch(() => false) });
+        return json({ numbers: out, max: single ? 1 : MAX_NUMBERS });
+      }
+      if (path === '/pair/numbers' && request.method === 'POST') {
+        if (single) return json({ error: 'This server is for one number.' }, 400);
+        const { label } = (await request.json().catch(() => ({}))) as { label?: string };
+        if ((await main.numbers()).length >= MAX_NUMBERS) return json({ error: `You can link up to ${MAX_NUMBERS} numbers.` }, 400);
+        const seat = await seatRegistry(env).claim(signupLimit);
+        if (!seat.ok) return json({ error: 'This service is full right now, so there is no room for another number.' }, 503);
+        const slot = await main.addNumber(String(label ?? ''), MAX_NUMBERS);
+        if (!slot) { await seatRegistry(env).release(true); return json({ error: `You can link up to ${MAX_NUMBERS} numbers.` }, 400); }
+        const { record } = await main.account();
+        if (record) await numberStub(env, who.userId, slot).createAccount(record, await main.timezone());
+        noteSeats(seat.count);
+        return json({ slot });
+      }
+      if (path === '/pair/numbers/label' && request.method === 'POST') {
+        const { slot, label } = (await request.json()) as { slot: number; label: string };
+        return json({ ok: await main.labelNumber(Number(slot), String(label ?? '')) });
+      }
+      if (path === '/pair/numbers/remove' && request.method === 'POST') {
+        const slot = Number(((await request.json()) as { slot: number }).slot);
+        if (slot === 1 || !(await main.numbers()).some((n) => n.slot === slot)) return json({ error: 'No such extra number.' }, 400);
+        await (await unlockedNumber(env, who, slot)).destroy(); // unlocked, so it also unlinks on WhatsApp's side
+        await main.dropNumber(slot);
+        noteSeats(await seatRegistry(env).release());
+        return json({ ok: true });
+      }
+
+      // everything else acts on one number: ?n=<slot>, the main one if left out
+      const slot = Number(url.searchParams.get('n') ?? 1) || 1;
+      if (slot !== 1 && !(await main.numbers()).some((n) => n.slot === slot)) return json({ error: 'no such number' }, 404);
+      const wa = await unlockedNumber(env, who, slot);
       if (path === '/pair/status') return json(await wa.pairStatus());
       if (path === '/pair/start' && request.method === 'POST') {
         if (!(await wa.isPaired())) await wa.startPairing();
@@ -236,7 +282,7 @@ const ownerHandler = {
         return json({ ok: true });
       }
       if (path === '/pair/delete' && request.method === 'POST') {
-        await eraseAccount(env, who.userId);
+        await eraseAccount(env, who.userId, who.dek);
         return json({ ok: true }, 200);
       }
       if (path === '/pair/code' && request.method === 'POST') {
@@ -269,7 +315,7 @@ const ownerHandler = {
     if (path.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
       const link = await readMediaLink(env, path.slice('/media/'.length));
       if (!link) return plain('Link expired', 'This download link has expired. Ask your assistant for the file again.', 404);
-      const r = await (await unlockedStub(env, link.who)).fetchMediaFile(link.chat, link.id);
+      const r = await (await unlockedNumber(env, link.who, link.slot)).fetchMediaFile(link.chat, link.id);
       if (!r.ok) {
         console.error(JSON.stringify({ mediaLink: 'failed', error: r.error.slice(0, 200) })); // why, never which file
         return plain('Could not get that file', `${r.error}.`, 502);

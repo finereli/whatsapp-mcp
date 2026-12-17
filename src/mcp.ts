@@ -7,7 +7,7 @@ import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
 import { LINK_MAX_BYTES } from './whatsapp-do.js';
-import { mintMediaLink, unlockedStub } from './auth.js';
+import { mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
 import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
 
@@ -44,8 +44,19 @@ const TEXTUAL = /^(text\/|application\/(json|xml|csv)\b)/;
 
 const displayNumber = (jid: string) => (jid.endsWith('@s.whatsapp.net') ? `+${jid.replace('@s.whatsapp.net', '')}` : jid);
 
-function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string, who: McpProps) {
+function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: string, TZ: string, who: McpProps, numbers: { slot: number; label: string }[] = [{ slot: 1, label: 'Main' }]) {
   const userId = who.userId;
+  // More than one WhatsApp number: every tool takes an optional `number`, and `wa` points at the one asked for.
+  // A server lives for one request, which is one tool call, so switching `wa` per call is safe.
+  const main = wa;
+  let slot = 1;
+  const multi = numbers.length > 1;
+  const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers']);
+  const pickNumber = (v?: string | number) => {
+    if (v === undefined || v === '') return 1;
+    const s = String(v).trim().toLowerCase();
+    return numbers.find((n) => String(n.slot) === s || n.label.toLowerCase() === s)?.slot ?? null;
+  };
   const canTranscribe = Boolean(env.AI);
   const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' });
   const when = (ts: number) => fmt.format(new Date(ts * 1000));
@@ -57,20 +68,32 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         `Each read first pulls anything new from WhatsApp if the store is more than a few minutes old. ` +
         `Use list_chats to find a chat, get_messages to read it, search_messages to find things across chats, unanswered_chats for direct messages still waiting on a reply. ` +
         `Photos, voice notes, videos, documents and stickers show as labels with a media id; get_media fetches the file` +
-        `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ${NAME_HINT}`,
+        `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ${NAME_HINT}` +
+        (multi ? ` This user has ${numbers.length} WhatsApp numbers (${numbers.map((n) => n.label).join(', ')}). Pass \`number\` to any tool to pick one; without it, tools use ${numbers[0].label}. whatsapp_numbers lists them.` : ''),
       maxToolInputElements: 10_000,
     },
   );
 
   // One log line per tool call: which tool and how long it took. Never arguments or results.
   const register = server.registerTool.bind(server) as (...a: any[]) => any;
-  (server as any).registerTool = (name: string, config: unknown, handler: (...a: any[]) => Promise<any>) =>
-    register(name, config, async (...args: any[]) => {
+  (server as any).registerTool = (name: string, config: any, handler: (...a: any[]) => Promise<any>) => {
+    const pickable = multi && !NUMBER_TOOLS_SKIP.has(name);
+    if (pickable) config = { ...config, inputSchema: { ...(config.inputSchema ?? {}), number: z.string().optional().describe(`Which WhatsApp number: ${numbers.map((n) => `"${n.label}"`).join(', ')}. Default: ${numbers[0].label}.`) } };
+    return register(name, config, async (...args: any[]) => {
       const t0 = Date.now();
       let ok = false;
-      try { const r = await handler(...args); ok = !r?.isError; return r; }
+      try {
+        if (pickable) {
+          const s = pickNumber(args[0]?.number);
+          if (s === null) return { ...text(`No number called "${args[0]?.number}". This account has: ${numbers.map((n) => n.label).join(', ')}.`), isError: true };
+          slot = s;
+          wa = s === 1 ? main : await unlockedNumber(env, who, s);
+        }
+        const r = await handler(...args); ok = !r?.isError; return r;
+      }
       finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, ok })); }
     });
+  };
 
   /** Top up from WhatsApp; never let a failed pull block reading what we already have. */
   const fresh = async (): Promise<string> => {
@@ -270,7 +293,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         return text(`${info.kind}${info.name ? ` "${info.name}"` : ''}, ${mb} MB: bigger than the ${LINK_MAX_BYTES / 1048576} MB this server can fetch. The user can open it in WhatsApp on their phone.`);
       }
       if (how === 'link') {
-        const token = await mintMediaLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, c.jid, message_id);
+        const token = await mintMediaLink(env, { userId: who.userId, dek: Buffer.from(who.dek, 'base64') }, c.jid, message_id, slot);
         const about = `${info.kind}${info.name ? ` "${info.name}"` : ''}, ${info.mime.split(';')[0].trim()}${info.size ? `, ${Math.ceil(info.size / 1024)} KB` : ''}`;
         const extra = info.kind === 'audio' && canTranscribe ? ' For what it says, use transcribe_audio instead.' : '';
         return text(`${about}. Too big to pass into this conversation, so here is a link that downloads it for the next 10 minutes: ${origin}/media/${token}${extra}`);
@@ -436,6 +459,23 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     return false; // videos, PDFs, everything else
   }
 
+  if (multi) server.registerTool(
+    'whatsapp_numbers',
+    {
+      description: 'The WhatsApp numbers on this account, with their labels and whether each is linked. Pass a label as `number` to any other tool to use that number.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const lines = [];
+      for (const n of numbers) {
+        const linked = n.slot === 1 ? await main.isPaired() : await (await unlockedNumber(env, who, n.slot)).isPaired();
+        lines.push(`${n.label}${n.slot === 1 ? ' (default)' : ''} | ${linked ? 'linked' : `not linked yet: the user can link it at ${origin}/?n=${n.slot}`}`);
+      }
+      return text(lines.join('\n'));
+    },
+  );
+
   if (env.GITHUB_TOKEN) server.registerTool(
     'send_feedback',
     {
@@ -472,7 +512,7 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const wa = await unlockedStub(env, who);
-  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who);
+  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who, await wa.numbers());
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);

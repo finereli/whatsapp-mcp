@@ -69,6 +69,9 @@ const b64 = (b: ArrayBuffer) => Buffer.from(b).toString('base64');
 
 interface Unlocked { dek: string; vault: Vault; auth: ReturnType<typeof sqliteAuthState>; store: Store }
 
+/** A number's label: short, one line, no markup. */
+const cleanLabel = (s: string) => String(s ?? '').replace(/[<>"'`\u0000-\u001f]/g, '').trim().slice(0, 40);
+
 export class WhatsAppStore extends DurableObject<Env> {
   private unlocked: Unlocked | null = null;
   private get auth() { return this.keyed().auth; }
@@ -133,6 +136,39 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   timezone(): string { return this.meta('tz') ?? 'UTC'; }
+
+  // ---------- more than one WhatsApp number (kept on the account's main object) ----------
+  // The list holds slots and labels only, in the clear: deleting an account has to find every number without a key,
+  // and a label like "Work" isn't private. Each extra number is its own object (see numberStub in auth.ts).
+
+  /** This account's numbers, main first. An account that never added one has just the main number. */
+  numbers(): { slot: number; label: string }[] {
+    const raw = this.meta('numbers');
+    const list = raw ? (JSON.parse(raw) as { slot: number; label: string }[]) : [];
+    return list.length ? list : [{ slot: 1, label: 'Main' }];
+  }
+  /** Reserve the next free slot for another number. Null if the account already has `max`. */
+  addNumber(label: string, max: number): number | null {
+    const list = this.numbers();
+    if (list.length >= max) return null;
+    let slot = 2;
+    while (list.some((n) => n.slot === slot)) slot++;
+    list.push({ slot, label: cleanLabel(label) || `Number ${slot}` });
+    this.setMeta('numbers', JSON.stringify(list));
+    return slot;
+  }
+  labelNumber(slot: number, label: string): boolean {
+    const list = this.numbers();
+    const n = list.find((x) => x.slot === slot);
+    if (!n || !cleanLabel(label)) return false;
+    n.label = cleanLabel(label);
+    this.setMeta('numbers', JSON.stringify(list));
+    return true;
+  }
+  dropNumber(slot: number) {
+    if (slot === 1) return;
+    this.setMeta('numbers', JSON.stringify(this.numbers().filter((n) => n.slot !== slot)));
+  }
 
   /** The operator's current notice, once per account (see notice.ts); null if there is none or it was shown. */
   /** The operator's current notice if this account hasn't had it yet (see notice.ts). Marking it is separate, below. */

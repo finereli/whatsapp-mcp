@@ -76,6 +76,21 @@ export const seatRegistry = (env: AuthEnv) => env.REGISTRY.get(env.REGISTRY.idFr
 export const accountStub = (env: AuthEnv, userId: string) => env.WA.get(env.WA.idFromName(userId));
 
 /** The same stub, unlocked with the person's data key. */
+/** Most WhatsApp numbers one person can link. Each extra number takes a seat. */
+export const MAX_NUMBERS = 3;
+
+/**
+ * One of a person's WhatsApp numbers. The main one (slot 1) is the account's own object, as it always was; each
+ * extra number gets its own object, made with a copy of the main account record, so the same key opens it.
+ */
+export const numberStub = (env: AuthEnv, userId: string, slot = 1) => accountStub(env, slot === 1 ? userId : `${userId}#${slot}`);
+
+export async function unlockedNumber(env: AuthEnv, who: Identity | { userId: string; dek: string }, slot = 1) {
+  const stub = numberStub(env, who.userId, slot);
+  await stub.unlock(typeof who.dek === 'string' ? who.dek : who.dek.toString('base64'));
+  return stub;
+}
+
 export async function unlockedStub(env: AuthEnv, who: Identity | { userId: string; dek: string }) {
   const stub = accountStub(env, who.userId);
   await stub.unlock(typeof who.dek === 'string' ? who.dek : who.dek.toString('base64'));
@@ -205,18 +220,18 @@ export const MEDIA_LINK_SECONDS = 10 * 60;
  * It carries the key the same way a session does, wrapped under the token, since the file is fetched and decrypted on
  * request.
  */
-export async function mintMediaLink(env: AuthEnv, who: Identity, chat: string, id: string): Promise<string> {
+export async function mintMediaLink(env: AuthEnv, who: Identity, chat: string, id: string, slot = 1): Promise<string> {
   const { token, id: tid } = newToken();
-  await env.OAUTH_KV.put(MEDIA_KEY + tid, JSON.stringify({ u: who.userId, k: wrapForToken(token, who.dek), c: chat, i: id }), { expirationTtl: MEDIA_LINK_SECONDS });
+  await env.OAUTH_KV.put(MEDIA_KEY + tid, JSON.stringify({ u: who.userId, k: wrapForToken(token, who.dek), c: chat, i: id, n: slot }), { expirationTtl: MEDIA_LINK_SECONDS });
   return token;
 }
 
-export async function readMediaLink(env: AuthEnv, token: string): Promise<{ who: Identity; chat: string; id: string } | null> {
+export async function readMediaLink(env: AuthEnv, token: string): Promise<{ who: Identity; chat: string; id: string; slot: number } | null> {
   const raw = await env.OAUTH_KV.get(MEDIA_KEY + tokenId(token));
   if (!raw) return null;
-  const { u, k, c, i } = JSON.parse(raw) as { u: string; k: string; c: string; i: string };
+  const { u, k, c, i, n } = JSON.parse(raw) as { u: string; k: string; c: string; i: string; n?: number };
   const dek = unwrapForToken(token, k);
-  return dek ? { who: { userId: u, dek }, chat: c, id: i } : null;
+  return dek ? { who: { userId: u, dek }, chat: c, id: i, slot: n ?? 1 } : null;
 }
 
 // ---------- the browser ----------

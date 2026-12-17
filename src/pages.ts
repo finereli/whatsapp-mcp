@@ -104,6 +104,8 @@ const pairCss = `
 .section { margin-top: 34px; }
 .quiet { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); }
 .quiet .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+#numbers { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; margin-bottom: 18px; font-size: .95rem; }
+#numbers:empty { display: none; }
 .pair { display: grid; gap: 4px; margin-top: 10px; padding: 16px 18px 14px; border: 1px solid var(--rule); border-radius: 16px; text-decoration: none; color: inherit; transition: border-color .15s; }
 .pair:hover { border-color: var(--action); }
 .pair strong { font-size: 1.05rem; }
@@ -115,7 +117,7 @@ const pairCss = `
 /** Pairs (pairs.ts) show only where the server keeps emails, which is the hosted copy. */
 export function pairPage(token: string, req: string | null, email?: string) {
   const pairs = email === undefined ? [] : PAIRS.map(({ name, url, line, linked }) => ({ name, url, line, linked }));
-  return page('Link WhatsApp', `<div id="app" aria-live="polite"></div>`, {
+  return page('Link WhatsApp', `<div id="numbers" class="muted"></div><div id="app" aria-live="polite"></div>`, {
     css: pairCss,
     script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)}, PAIRS = ${JSON.stringify(pairs)};\n${PAIR_JS}`,
   });
@@ -127,10 +129,16 @@ var app = document.getElementById('app');
 var mode = 'qr', view = '', redirecting = false, shownCode = null;
 var tickIcon = '<svg class="tick" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
+// which of the person's numbers this page is about: ?n=<slot>, the main one if left out
+var N = Number(new URLSearchParams(location.search).get('n') || 1) || 1;
+function forNumber(path) { return N > 1 && ['/pair/status', '/pair/start', '/pair/relink', '/pair/code'].indexOf(path) >= 0 ? path + '?n=' + N : path; }
+
 function post(path, body) {
+  path = forNumber(path);
   return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + T }, body: JSON.stringify(body || {}) });
 }
 function get(path) {
+  path = forNumber(path);
   return fetch(path, { headers: { authorization: 'Bearer ' + T } }).then(function (r) { if (r.status === 401) throw new Error('expired'); return r.json(); });
 }
 function el(id) { return document.getElementById(id); }
@@ -310,5 +318,40 @@ function tick() {
   });
 }
 
+// The person's numbers, under whatever screen is showing. Labels are theirs, so they go in as text, never as HTML.
+function numbersBox() {
+  var box = el('numbers');
+  if (REQ) { box.remove(); return; }
+  get('/pair/numbers').then(function (r) {
+    if (!r.numbers || r.max < 2) return;
+    box.textContent = '';
+    var lead = document.createElement('span'); lead.textContent = r.numbers.length > 1 ? 'Your numbers:' : 'Number:'; box.appendChild(lead);
+    r.numbers.forEach(function (n) {
+      var name = n.slot === N ? document.createElement('strong') : document.createElement('a');
+      if (n.slot !== N) name.href = n.slot === 1 ? '/' : '/?n=' + n.slot;
+      name.textContent = n.label + (n.paired ? '' : ' (not linked yet)');
+      box.appendChild(name);
+    });
+    var row = box;
+    function button(label, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'text'; b.textContent = label; b.onclick = fn; row.appendChild(b); }
+    if (r.numbers.length < r.max) button('+ Add a number', function () {
+      var label = prompt('A name for the new number, like Work or Personal');
+      if (label === null) return;
+      post('/pair/numbers', { label: label }).then(function (x) { return x.json(); }).then(function (j) {
+        if (j.slot) location.href = '/?n=' + j.slot; else alert(j.error || 'Could not add a number.');
+      });
+    });
+    button('Rename', function () {
+      var label = prompt('A new name for this number');
+      if (label) post('/pair/numbers/label', { slot: N, label: label }).then(function () { location.reload(); });
+    });
+    if (N > 1) button('Remove', function () {
+      if (!confirm('Remove this number and the messages stored for it? Your other numbers stay as they are.')) return;
+      post('/pair/numbers/remove', { slot: N }).then(function () { location.href = '/'; });
+    });
+  }).catch(function () {});
+}
+
+numbersBox();
 post('/pair/start').then(tick);
 `;
