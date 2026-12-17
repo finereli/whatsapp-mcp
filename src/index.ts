@@ -123,7 +123,7 @@ async function eraseAccount(env: Env, userId: string, dek?: Buffer) {
   const had = Boolean((await stub.account()).record);
   // extra numbers first: the list of them lives on the main object, which is erased below. With the person's key,
   // each is unlocked first so it also unlinks on WhatsApp's side; the operator's erase has no key and skips that.
-  if (had) for (const n of await stub.numbers()) {
+  if (had) for (const n of await stub.numbers().catch(() => [{ slot: 1, label: 'Main' }])) {
     if (n.slot === 1) continue;
     const s = dek ? await unlockedNumber(env, { userId, dek }, n.slot).catch(() => numberStub(env, userId, n.slot)) : numberStub(env, userId, n.slot);
     await s.destroy();
@@ -270,7 +270,7 @@ const ownerHandler = {
 
       // everything else acts on one number: ?n=<slot>, the main one if left out
       const slot = Number(url.searchParams.get('n') ?? 1) || 1;
-      if (slot !== 1 && !(await main.numbers()).some((n) => n.slot === slot)) return json({ error: 'no such number' }, 404);
+      if (slot !== 1 && !(await main.numbers().catch(() => [])).some((n) => n.slot === slot)) return json({ error: 'no such number' }, 404);
       const wa = await unlockedNumber(env, who, slot);
       if (path === '/pair/status') return json(await wa.pairStatus());
       if (path === '/pair/start' && request.method === 'POST') {

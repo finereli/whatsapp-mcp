@@ -512,7 +512,9 @@ export async function handleMcp(request: Request, env: Env, who: McpProps): Prom
   // Without it the SDK opens a stream that never sends, the request dies, and clients reconnect in a tight loop.
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
   const wa = await unlockedStub(env, who);
-  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who, await wa.numbers());
+  // right after a deploy an object can still run the previous code, without numbers(): then it's one number
+  const numbers = await wa.numbers().catch(() => undefined);
+  const server = buildServer(wa, env, new URL(request.url).origin, await wa.timezone(), who, numbers);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(request);
