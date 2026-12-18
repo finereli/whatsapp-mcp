@@ -133,8 +133,8 @@ const pairCss = `
 .danger { color: var(--err) !important; }
 .actions.ask { flex-wrap: wrap; }
 .actions.ask span { flex: 1 1 100%; font-size: .92rem; padding: 12px 16px 4px; }
-.rename { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.rename input, .addform input { flex: 1 1 10rem; padding: 9px 12px; }
+.rename { flex: 1; display: flex; gap: 10px; align-items: center; }
+.rename input, .addform input { flex: 1 1 6rem; min-width: 0; padding: 9px 12px; }
 .rename button.primary, .addform button.primary { margin: 0; padding: 11px 16px; }
 .add { width: 100%; margin-top: 14px; font: 600 1rem/1 ui-sans-serif, system-ui, sans-serif; background: none; color: var(--action); border: 1.5px dashed var(--rule); border-radius: 16px; padding: 18px; cursor: pointer; min-height: 44px; }
 .add:hover { border-color: var(--action); }
@@ -150,10 +150,14 @@ const pairCss = `
 .how-agent summary { cursor: pointer; font-weight: 600; color: var(--action); margin: 4px 0 10px; }
 .how-agent p { margin: 6px 0 0; }
 .quiet a + a, .quiet button + a { margin-left: 4px; }
-.pair { display: grid; gap: 4px; margin-top: 10px; padding: 16px 18px 14px; border: 1px solid var(--rule); border-radius: 16px; text-decoration: none; color: inherit; transition: border-color .15s; }
-.pair:hover { border-color: var(--action); }
-.pair strong { font-size: 1.05rem; }
-.pair .muted { margin-top: 6px; font-size: 0.92rem; }
+.pair { display: grid; gap: 8px; margin-top: 12px; padding: 22px 22px 20px; border-radius: 18px; background: var(--action); color: var(--action-ink); text-decoration: none; transition: transform .15s, box-shadow .15s; }
+.pair:hover { transform: translateY(-2px); box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--action) 70%, transparent); }
+.pair .eyebrow { font-size: .78rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+.pair strong { font: 600 1.6rem/1.15 "Iowan Old Style", "Palatino Linotype", Georgia, serif; }
+.pair .line { font-weight: 550; }
+.pair .why { font-size: .94rem; opacity: .88; }
+.pair .go { justify-self: start; margin-top: 6px; display: inline-flex; gap: 8px; align-items: center; font-weight: 650; font-size: .95rem; padding: 10px 16px; border-radius: 999px; background: var(--action-ink); color: var(--action); }
+@media (prefers-reduced-motion: reduce) { .pair { transition: none; } .pair:hover { transform: none; } }
 `;
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
@@ -346,7 +350,7 @@ function dashboard(r) {
   last = r;
   if (busy) return;
   app.textContent = '';
-  app.appendChild(h('h1', { text: r.numbers.length > 1 ? 'Your numbers' : 'Your number' }));
+  app.appendChild(h('h1', { text: 'WhatsApp MCP' }));
   var cards = h('div', { cls: 'cards' });
   r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
   app.appendChild(cards);
@@ -376,7 +380,8 @@ function card(n) {
   else pill = ['Not linked', 'warn'];
 
   var name = h('div', { cls: 'name' }, [h('div', { cls: 'label', text: n.label }), n.phone ? h('div', { cls: 'phone', text: n.phone }) : null]);
-  body.appendChild(h('div', { cls: 'card-head' }, [name, h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
+  var pillEl = h('span', { cls: 'pill ' + pill[1], text: pill[0] });
+  body.appendChild(h('div', { cls: 'card-head' }, [name, pillEl]));
 
   var actions = h('div', { cls: 'actions' });
   function act(label, fn, cls) { actions.appendChild(h('button', { type: 'button', cls: cls || '', text: label, on: fn })); }
@@ -399,7 +404,7 @@ function card(n) {
       if (!input.value.trim()) return input.focus();
       post('/pair/numbers/label', { slot: n.slot, label: input.value }).then(release);
     };
-    name.replaceWith(form); actions.remove(); input.focus(); input.select();
+    name.replaceWith(form); pillEl.remove(); actions.remove(); input.focus(); input.select();
   }
 
   if (n.paired && n.running) {
@@ -492,12 +497,15 @@ function agentsSection() {
 function showPairs() {
   var box = el('pairsbox');
   if (!PAIRS.length) { box.remove(); return; }
-  box.innerHTML = '<h2>Pairs well with</h2>' + PAIRS.map(function (p, i) {
-    return '<a class="pair" id="pair' + i + '" rel="noopener"><strong></strong><span></span><span class="muted"></span></a>';
-  }).join('');
-  PAIRS.forEach(function (p, i) {
-    var a = el('pair' + i), parts = a.children;
-    a.href = p.url; parts[0].textContent = p.name; parts[1].textContent = p.line; parts[2].textContent = p.linked;
+  box.textContent = '';
+  PAIRS.forEach(function (p) {
+    box.appendChild(h('a', { cls: 'pair', href: p.url, rel: 'noopener' }, [
+      h('span', { cls: 'eyebrow', text: 'Pairs well with' }),
+      h('strong', { text: p.name }),
+      h('span', { cls: 'line', text: p.line }),
+      h('span', { cls: 'why', text: p.linked }),
+      h('span', { cls: 'go', text: p.url.replace(/^https?:[/][/]/, '') + ' \u2192' }),
+    ]));
   });
 }
 

@@ -35,11 +35,11 @@ code { background: var(--code); border-radius: 5px; padding: 1px 6px; font: 0.88
 .button, button.primary { display: inline-block; font: 600 1rem/1 ui-sans-serif, system-ui, sans-serif; padding: 13px 20px; border-radius: 10px; background: var(--action); color: var(--action-ink); text-decoration: none; border: 0; cursor: pointer; }
 .button:hover, button.primary:hover { filter: brightness(1.08); }
 button.text { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 
 label { display: block; font-weight: 600; margin-bottom: 8px; }
 input { width: 100%; max-width: 22rem; font: inherit; padding: 12px 14px; border: 1.5px solid var(--rule); border-radius: 10px; background: var(--theirs); color: var(--ink); }
-input:focus { border-color: var(--ink); }
+input:focus { border-color: var(--action); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--action) 28%, transparent); }
 form .button, form button.primary { margin-top: 14px; display: block; }
 
 .how { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
