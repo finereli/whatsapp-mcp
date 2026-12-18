@@ -557,7 +557,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       async ({ number, label }) => {
         const n = await findNumber(number);
         if (!n) return unknown(number);
-        return (await main.labelNumber(n.slot, label)) ? text(`Renamed ${n.label} to "${label}".`) : { ...text('That label was empty once cleaned up. Try another.'), isError: true };
+        const was = n.label;
+        return (await main.labelNumber(n.slot, label)) ? text(`Renamed ${was} to "${label}".`) : { ...text('That label was empty once cleaned up. Try another.'), isError: true };
       },
     );
 
