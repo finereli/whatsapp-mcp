@@ -172,7 +172,15 @@ function codeScreen() {
         var chars = j.code.replace(/[^A-Za-z0-9]/g, '').split('');
         el('codeArea').innerHTML = '<div class="code" aria-label="Pairing code">' +
           chars.map(function (c, i) { return (i === 4 ? '<i></i>' : '') + '<span>' + c + '</span>'; }).join('') + '</div>' +
-          howto(['On your phone, open Settings, then Linked Devices', 'Tap Link a Device, then Link with phone number instead', 'Enter this code']);
+          '<p><button class="primary" id="copyCode" type="button">Copy code</button></p>' +
+          howto(['Copy the code, then open WhatsApp: Settings, then Linked Devices', 'Tap Link a Device, then Link with phone number instead', 'Paste or type the code']);
+        // linking on the same phone means switching to WhatsApp to enter it, so copying beats remembering 8 characters
+        el('copyCode').onclick = function () {
+          var b = el('copyCode'), raw = chars.join('');
+          function said(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy code'; }, 2000); }
+          if (navigator.clipboard) navigator.clipboard.writeText(raw).then(function () { said('Copied'); }, function () { said('Select it above'); });
+          else said('Select it above');
+        };
       } else {
         el('codeErr').textContent = j.error || 'Could not get a code. Check the number and try again.';
         btn.disabled = false; btn.textContent = 'Get code';
