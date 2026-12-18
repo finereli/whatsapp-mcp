@@ -37,6 +37,12 @@ export interface SessionResult { reason: string; added: number; ms: number; fail
 
 const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
+/**
+ * What WhatsApp's Linked Devices list calls this server: "Google Chrome (WhatsApp MCP)" rather than the library's
+ * default "(Mac OS)", so someone looking at their phone can tell what this device is. Only links made after a
+ * change pick it up. The browser part stays Chrome, the platform pairing was tested with.
+ */
+const DEVICE: [string, string, string] = ['WhatsApp MCP', 'Chrome', '1.0'];
 /** A pull keeps going in the background this long, held open by the alarm, so a big backlog lands in one go. */
 const PULL_MAX_MS = 3 * 60_000;
 /** How long a caller waits for a pull before getting an answer and a note that it's still running. */
@@ -324,7 +330,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   private async unlinkOnce() {
-    const sock = makeWASocket({ ...waVersion(), auth: this.auth.state, logger: silent(), markOnlineOnConnect: false, getMessage: async () => undefined });
+    const sock = makeWASocket({ ...waVersion(), auth: this.auth.state, logger: silent(), browser: DEVICE, markOnlineOnConnect: false, getMessage: async () => undefined });
     try {
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(() => reject(new Error('timed out connecting')), 20_000);
@@ -654,6 +660,7 @@ export class WhatsAppStore extends DurableObject<Env> {
           auth: this.auth.state,
           logger: silent((lvl, a) => this.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
           syncFullHistory: true,
+          browser: DEVICE,
           markOnlineOnConnect: false, // stay invisible so the phone keeps notifying
           generateHighQualityLinkPreview: false,
           getMessage: async () => undefined,
