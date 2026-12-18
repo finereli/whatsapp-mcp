@@ -7,7 +7,8 @@ import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
 import { LINK_MAX_BYTES } from './whatsapp-do.js';
-import { mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
+import { MAX_NUMBERS, isSingleUser, mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
+import { addNumber, removeNumber } from './numbers.js';
 import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
 
@@ -51,7 +52,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   const main = wa;
   let slot = 1;
   const multi = numbers.length > 1;
-  const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers']);
+  const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
   const pickNumber = (v?: string | number) => {
     if (v === undefined || v === '') return 1;
     const s = String(v).trim().toLowerCase();
@@ -69,7 +70,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         `Use list_chats to find a chat, get_messages to read it, search_messages to find things across chats, unanswered_chats for direct messages still waiting on a reply. ` +
         `Photos, voice notes, videos, documents and stickers show as labels with a media id; get_media fetches the file` +
         `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ${NAME_HINT}` +
-        (multi ? ` This user has ${numbers.length} WhatsApp numbers (${numbers.map((n) => n.label).join(', ')}). Pass \`number\` to any tool to pick one; without it, tools use ${numbers[0].label}. whatsapp_numbers lists them.` : ''),
+        (multi ? ` This user has ${numbers.length} WhatsApp numbers (${numbers.map((n) => n.label).join(', ')}). Pass \`number\` to any tool to pick one; without it, tools use ${numbers[0].label}. whatsapp_numbers lists them.` : '') +
+        (isSingleUser(env) ? '' : ` The user can link up to ${MAX_NUMBERS} WhatsApp numbers: whatsapp_numbers lists them, and add_whatsapp_number and link_whatsapp_number link another.`),
       maxToolInputElements: 10_000,
     },
   );
@@ -99,7 +101,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   const fresh = async (): Promise<string> => {
     let notice = '';
     try {
-      if (!(await wa.isPaired())) return `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n`;
+      if (!(await wa.isPaired())) return slot === 1 ? `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n` : `This number is not linked yet: link_whatsapp_number links it.\n\n`;
       // once per account, and kept even if the refresh below fails. Asking the registry for an email happens only
       // when a notice is due, so it's one call per account, not one per tool call.
       const n = await wa.pendingNotice();
@@ -459,22 +461,136 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     return false; // videos, PDFs, everything else
   }
 
-  if (multi) server.registerTool(
-    'whatsapp_numbers',
-    {
-      description: 'The WhatsApp numbers on this account, with their labels and whether each is linked. Pass a label as `number` to any other tool to use that number.',
-      inputSchema: {},
-      annotations: { readOnlyHint: true },
-    },
-    async () => {
-      const lines = [];
+  // ---------- the person's numbers: the agent can do everything the page can ----------
+  if (!isSingleUser(env)) {
+    const stubFor = async (s: number) => (s === 1 ? main : await unlockedNumber(env, who, s));
+    const digits = (v: string) => v.replace(/\D/g, '');
+    // a label, a slot, or the phone number itself (people often think in numbers, not labels)
+    const findNumber = async (v: string): Promise<{ slot: number; label: string } | null> => {
+      const s = pickNumber(v);
+      if (s !== null) return numbers.find((n) => n.slot === s) ?? null;
+      const d = digits(v);
+      if (d.length < 6) return null;
       for (const n of numbers) {
-        const linked = n.slot === 1 ? await main.isPaired() : await (await unlockedNumber(env, who, n.slot)).isPaired();
-        lines.push(`${n.label}${n.slot === 1 ? ' (default)' : ''} | ${linked ? 'linked' : `not linked yet: the user can link it at ${origin}/?n=${n.slot}`}`);
+        const phone = await (await stubFor(n.slot)).linkInfo().then((i: any) => i.phone as string | null).catch(() => null);
+        if (phone && digits(phone).endsWith(d)) return n;
       }
-      return text(lines.join('\n'));
-    },
-  );
+      return null;
+    };
+    const which = z.string().describe(`Which number: its label (${numbers.map((n) => `"${n.label}"`).join(', ')}) or the phone number.`);
+    const unknown = (v: string) => ({ ...text(`No number matching "${v}". This account has: ${numbers.map((n) => n.label).join(', ')}. whatsapp_numbers lists them with their phone numbers.`), isError: true });
+    const linkPage = (slot: number) => `${origin}/?n=${slot}&link=qr`;
+
+    server.registerTool(
+      'whatsapp_numbers',
+      {
+        description: `The WhatsApp numbers on this account (up to ${MAX_NUMBERS}): each one's label, phone number, whether it is linked, and how much is stored. ` +
+          (multi ? 'Pass a label as `number` to any other tool to use that number.' : 'Use add_whatsapp_number to add another.'),
+        inputSchema: {},
+        annotations: { readOnlyHint: true },
+      },
+      async () => {
+        const lines = [];
+        for (const n of numbers) {
+          const i: any = await (await stubFor(n.slot)).linkInfo().catch(() => ({ paired: false }));
+          const state = i.paired
+            ? `${i.phone ?? 'linked'} | ${Number(i.messages ?? 0).toLocaleString('en')} messages${i.lastPull ? ` | last synced ${when(Math.floor(i.lastPull / 1000))}` : ''}`
+            : 'not linked yet (link_whatsapp_number links it)';
+          lines.push(`${n.label}${n.slot === 1 ? ' (default)' : ''} | ${state}`);
+        }
+        if (numbers.length < MAX_NUMBERS) lines.push(`\nRoom for ${MAX_NUMBERS - numbers.length} more: add_whatsapp_number.`);
+        return text(lines.join('\n'));
+      },
+    );
+
+    server.registerTool(
+      'add_whatsapp_number',
+      {
+        description: `Add another WhatsApp number to this account (up to ${MAX_NUMBERS}), under a label like "Work". It starts unlinked: then call link_whatsapp_number.`,
+        inputSchema: { label: z.string().min(1).max(40).describe('A short name for the number, like Work or Personal') },
+      },
+      async ({ label }) => {
+        const r = await addNumber(env, who, label);
+        if ('error' in r) return { ...text(r.error), isError: true };
+        return text(
+          `Added "${label}", not linked yet. To link it, ask the user for the phone number with its country code and call link_whatsapp_number with it: ` +
+          `that gives a code they type into WhatsApp on that phone. Or they can scan a QR code from another screen at ${linkPage(r.slot)}.`,
+        );
+      },
+    );
+
+    server.registerTool(
+      'link_whatsapp_number',
+      {
+        description:
+          'Link one of this account\'s numbers to its phone. With `phone`, returns an 8-character code the user types into WhatsApp on that phone ' +
+          '(Settings, Linked Devices, Link a Device, then "Link with phone number instead"). Without it, returns a page where they can scan a QR code instead.',
+        inputSchema: { number: which, phone: z.string().optional().describe('The phone number of that WhatsApp account, with country code, like +14155550123') },
+      },
+      async ({ number, phone }) => {
+        const n = await findNumber(number);
+        if (!n) return unknown(number);
+        const stub = await stubFor(n.slot);
+        const info: any = await stub.linkInfo().catch(() => ({ paired: false }));
+        if (info.paired) return text(`${n.label} is already linked${info.phone ? ` to ${info.phone}` : ''}. To link a different phone, unlink it first (unlink_whatsapp_number).`);
+        if (!phone) return text(`The user can scan a QR code for ${n.label} at ${linkPage(n.slot)}. On a phone, a code is easier: call this again with their phone number.`);
+        try {
+          const code = await stub.requestPairingCode(phone);
+          return text(
+            `Pairing code for ${n.label}: ${code}\n\nTell the user: on the phone with that number, open WhatsApp, then Settings, Linked Devices, Link a Device, ` +
+            `then "Link with phone number instead", and type the code. It works for about three minutes; if it runs out, call this again. ` +
+            `Once linked, their history imports in the background, and whatsapp_numbers shows how far it got.`,
+          );
+        } catch (e: any) {
+          console.error(JSON.stringify({ pairCode: 'failed', via: 'agent', error: String(e?.message ?? e).slice(0, 300) })); // no number in the log
+          return { ...text(`Could not get a code: ${e?.message ?? 'unknown error'}. The user can also scan a QR code at ${linkPage(n.slot)}.`), isError: true };
+        }
+      },
+    );
+
+    server.registerTool(
+      'rename_whatsapp_number',
+      {
+        description: 'Change the label of one of this account\'s numbers.',
+        inputSchema: { number: which, label: z.string().min(1).max(40).describe('The new label') },
+      },
+      async ({ number, label }) => {
+        const n = await findNumber(number);
+        if (!n) return unknown(number);
+        return (await main.labelNumber(n.slot, label)) ? text(`Renamed ${n.label} to "${label}".`) : { ...text('That label was empty once cleaned up. Try another.'), isError: true };
+      },
+    );
+
+    server.registerTool(
+      'unlink_whatsapp_number',
+      {
+        description: 'Unlink a number from its phone, so this service stops reading it. The messages stored for it stay, and it can be linked again later. Confirm with the user first.',
+        inputSchema: { number: which },
+        annotations: { destructiveHint: true },
+      },
+      async ({ number }) => {
+        const n = await findNumber(number);
+        if (!n) return unknown(number);
+        await (await stubFor(n.slot)).logout();
+        return text(`Unlinked ${n.label}. Its stored messages are kept; link_whatsapp_number links it again.`);
+      },
+    );
+
+    server.registerTool(
+      'remove_whatsapp_number',
+      {
+        description: 'Remove one of the extra numbers: unlink it and delete every message stored for it. Cannot be undone, so confirm with the user first. The first number can\'t be removed this way; deleting the whole account is done on the website.',
+        inputSchema: { number: which },
+        annotations: { destructiveHint: true },
+      },
+      async ({ number }) => {
+        const n = await findNumber(number);
+        if (!n) return unknown(number);
+        const r = await removeNumber(env, who, n.slot);
+        return 'error' in r ? { ...text(r.error), isError: true } : text(`Removed ${n.label} and everything stored for it.`);
+      },
+    );
+  }
 
   if (env.GITHUB_TOKEN) server.registerTool(
     'send_feedback',

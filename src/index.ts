@@ -11,6 +11,7 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { WhatsAppStore } from './whatsapp-do.js';
 import { handleMcp } from './mcp.js';
+import { addNumber, removeNumber } from './numbers.js';
 import { consentPage, fullPage, loginPage, messagePage, pairPage, waitlistDonePage, waitlistErrorPage } from './pages.js';
 import { limitsOf } from './limits.js';
 import type { FeedbackEnv } from './feedback.js';
@@ -239,33 +240,58 @@ const ownerHandler = {
       if (path === '/pair/numbers' && request.method === 'GET') {
         const list = await main.numbers();
         const out = [];
-        for (const n of list) out.push({ ...n, paired: await numberStub(env, who.userId, n.slot).isPaired().catch(() => false) });
+        for (const n of list) {
+          // right after a deploy an object can still run the previous code, without cardInfo: then just linked or not
+          const s = await unlockedNumber(env, who, n.slot).catch(() => null);
+          const card = s ? await s.cardInfo().catch(async () => ({ paired: await s.isPaired().catch(() => false) })) : { paired: false };
+          out.push({ ...n, ...card });
+        }
         return json({ numbers: out, max: single ? 1 : MAX_NUMBERS });
       }
       if (path === '/pair/numbers' && request.method === 'POST') {
-        if (single) return json({ error: 'This server is for one number.' }, 400);
         const { label } = (await request.json().catch(() => ({}))) as { label?: string };
-        if ((await main.numbers()).length >= MAX_NUMBERS) return json({ error: `You can link up to ${MAX_NUMBERS} numbers.` }, 400);
-        const seat = await seatRegistry(env).claim(signupLimit);
-        if (!seat.ok) return json({ error: 'This service is full right now, so there is no room for another number.' }, 503);
-        const slot = await main.addNumber(String(label ?? ''), MAX_NUMBERS);
-        if (!slot) { await seatRegistry(env).release(true); return json({ error: `You can link up to ${MAX_NUMBERS} numbers.` }, 400); }
-        const { record } = await main.account();
-        if (record) await numberStub(env, who.userId, slot).createAccount(record, await main.timezone());
-        noteSeats(seat.count);
-        return json({ slot });
+        const r = await addNumber(env, who, String(label ?? ''));
+        if ('error' in r) return json({ error: r.error }, r.status);
+        noteSeats(r.seats);
+        return json({ slot: r.slot });
       }
       if (path === '/pair/numbers/label' && request.method === 'POST') {
         const { slot, label } = (await request.json()) as { slot: number; label: string };
         return json({ ok: await main.labelNumber(Number(slot), String(label ?? '')) });
       }
       if (path === '/pair/numbers/remove' && request.method === 'POST') {
-        const slot = Number(((await request.json()) as { slot: number }).slot);
-        if (slot === 1 || !(await main.numbers()).some((n) => n.slot === slot)) return json({ error: 'No such extra number.' }, 400);
-        await (await unlockedNumber(env, who, slot)).destroy(); // unlocked, so it also unlinks on WhatsApp's side
-        await main.dropNumber(slot);
-        noteSeats(await seatRegistry(env).release());
+        const r = await removeNumber(env, who, Number(((await request.json()) as { slot: number }).slot));
+        if ('error' in r) return json(r, 400);
+        noteSeats(r.seats);
         return json({ ok: true });
+      }
+
+      // the agents connected to this account, one row per app however many times it signed in
+      if (path === '/pair/agents' && request.method === 'GET') {
+        const byClient = new Map<string, { id: string; name: string; since: number }>();
+        for (let cursor: string | undefined; ; ) {
+          const page = await env.OAUTH_PROVIDER.listUserGrants(who.userId, { cursor });
+          for (const g of page.items) {
+            const had = byClient.get(g.clientId);
+            if (had) { had.since = Math.min(had.since, g.createdAt); continue; }
+            const client = await env.OAUTH_PROVIDER.lookupClient(g.clientId).catch(() => null);
+            byClient.set(g.clientId, { id: g.clientId, name: client?.clientName || 'An agent', since: g.createdAt });
+          }
+          if (!page.cursor) break;
+          cursor = page.cursor;
+        }
+        return json({ agents: [...byClient.values()].sort((a, b) => a.since - b.since) });
+      }
+      if (path === '/pair/agents/disconnect' && request.method === 'POST') {
+        const { id } = (await request.json()) as { id: string };
+        let n = 0;
+        for (let cursor: string | undefined; ; ) {
+          const page = await env.OAUTH_PROVIDER.listUserGrants(who.userId, { cursor });
+          for (const g of page.items) if (g.clientId === id) { await env.OAUTH_PROVIDER.revokeGrant(g.id, who.userId); n++; }
+          if (!page.cursor) break;
+          cursor = page.cursor;
+        }
+        return json({ ok: n > 0 });
       }
 
       // everything else acts on one number: ?n=<slot>, the main one if left out
@@ -314,7 +340,7 @@ const ownerHandler = {
     // One file, from a link get_media handed an agent. The link opens that file for a few minutes and nothing else.
     if (path.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
       const link = await readMediaLink(env, path.slice('/media/'.length));
-      if (!link) return plain('Link expired', 'This download link has expired. Ask your assistant for the file again.', 404);
+      if (!link) return plain('Link expired', 'This download link has expired. Ask your agent for the file again.', 404);
       const r = await (await unlockedNumber(env, link.who, link.slot)).fetchMediaFile(link.chat, link.id);
       if (!r.ok) {
         console.error(JSON.stringify({ mediaLink: 'failed', error: r.error.slice(0, 200) })); // why, never which file

@@ -347,8 +347,22 @@ export class WhatsAppStore extends DurableObject<Env> {
     this.unlocked = null; // a later sign-up on this login makes fresh tables in createAccount
   }
 
+  /** The linked phone's own number, like +14155550123. Null until a phone is linked. */
+  private phone(): string | null {
+    const id = this.auth.isPaired() ? this.auth.state.creds.me?.id : undefined;
+    return id ? '+' + id.split(/[:@]/)[0] : null;
+  }
+
+  /** One number's card on the person's page: linked or not, which phone, how much is stored, and any import underway. */
+  cardInfo() {
+    return {
+      paired: this.auth.isPaired(), phone: this.phone(), running: Boolean(this.session), progress: this.historyProgress,
+      lastPull: this.lastPull(), failure: this.lastFailure(), ...this.standing(), ...this.store.counts(),
+    };
+  }
+
   linkInfo() {
-    return { paired: this.auth.isPaired(), lastPull: this.lastPull(), failure: this.lastFailure(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), failure: this.lastFailure(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
   lastPull(): number {

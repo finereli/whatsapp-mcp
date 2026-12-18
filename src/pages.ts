@@ -104,8 +104,52 @@ const pairCss = `
 .section { margin-top: 34px; }
 .quiet { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); }
 .quiet .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-#numbers { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; margin-bottom: 18px; font-size: .95rem; }
-#numbers:empty { display: none; }
+
+/* the dashboard: a card per number (status on top, its own actions below), then the agents */
+:root { --card: #ffffff; --soft: #f6f8f9; --ok-bg: #dcefe5; --ok-ink: #0b5d4b; --warn-bg: #fbeed8; --warn-ink: #7a4a0b; --busy-bg: #e1e9f5; --busy-ink: #1d4a85; }
+@media (prefers-color-scheme: dark) { :root { --card: #16232c; --soft: #132029; --ok-bg: #1d3d31; --ok-ink: #8fe0bf; --warn-bg: #3b2e17; --warn-ink: #f2c98a; --busy-bg: #1b2b40; --busy-ink: #a9c6f0; } }
+.cards { display: grid; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; }
+.card-body { padding: 16px 18px; display: grid; gap: 12px; }
+.card-body p { margin: 0; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.label { font-weight: 650; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.phone { font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--ink); opacity: .85; }
+.pill { flex: none; font-size: .8rem; font-weight: 650; border-radius: 999px; padding: 4px 10px; }
+.pill.ok { background: var(--ok-bg); color: var(--ok-ink); } .pill.warn { background: var(--warn-bg); color: var(--warn-ink); } .pill.busy { background: var(--busy-bg); color: var(--busy-ink); }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stats .k { display: block; font-size: .82rem; color: var(--muted); } .stats .v { font-weight: 550; font-variant-numeric: tabular-nums; }
+.meter { height: 6px; border-radius: 99px; background: var(--rule); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--action); border-radius: 99px; transition: width .6s ease; }
+.meter.wait i { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .meter i { transition: none; } .meter.wait i { animation: none; } }
+.linkbtns { display: flex; gap: 10px; flex-wrap: wrap; }
+.linkbtns .button { flex: 1; text-align: center; min-width: 8rem; padding: 13px 12px; white-space: nowrap; }
+.button.ghost { background: transparent; color: var(--action); box-shadow: inset 0 0 0 1.5px var(--action); }
+.actions { display: flex; border-top: 1px solid var(--rule); background: var(--soft); }
+.actions > button { flex: 1; font: 550 .95rem/1 ui-sans-serif, system-ui, sans-serif; background: none; border: 0; padding: 15px 0; color: var(--ink); cursor: pointer; min-height: 44px; }
+.actions > button + button { border-left: 1px solid var(--rule); }
+.actions > button:hover { background: var(--fog); }
+.danger { color: var(--err) !important; }
+.actions.ask { flex-wrap: wrap; }
+.actions.ask span { flex: 1 1 100%; font-size: .92rem; padding: 12px 16px 4px; }
+.rename { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rename input, .addform input { flex: 1 1 10rem; padding: 9px 12px; }
+.rename button.primary, .addform button.primary { margin: 0; padding: 11px 16px; }
+.add { width: 100%; margin-top: 14px; font: 600 1rem/1 ui-sans-serif, system-ui, sans-serif; background: none; color: var(--action); border: 1.5px dashed var(--rule); border-radius: 16px; padding: 18px; cursor: pointer; min-height: 44px; }
+.add:hover { border-color: var(--action); }
+.addform { margin-top: 14px; padding: 14px 16px; border: 1.5px dashed var(--action); border-radius: 16px; }
+.addform .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.addform .err:empty { display: none; } .addform .err { margin: 10px 0 0; }
+.hint { margin: 14px 0 0; }
+.rows { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; margin: 10px 0 14px; }
+.agent { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; min-height: 48px; }
+.agent + .agent { border-top: 1px solid var(--rule); }
+.aname { font-weight: 550; }
+.agent .ask { display: flex; gap: 14px; }
+.how-agent summary { cursor: pointer; font-weight: 600; color: var(--action); margin: 4px 0 10px; }
+.how-agent p { margin: 6px 0 0; }
+.quiet a + a, .quiet button + a { margin-left: 4px; }
 .pair { display: grid; gap: 4px; margin-top: 10px; padding: 16px 18px 14px; border: 1px solid var(--rule); border-radius: 16px; text-decoration: none; color: inherit; transition: border-color .15s; }
 .pair:hover { border-color: var(--action); }
 .pair strong { font-size: 1.05rem; }
@@ -117,7 +161,7 @@ const pairCss = `
 /** Pairs (pairs.ts) show only where the server keeps emails, which is the hosted copy. */
 export function pairPage(token: string, req: string | null, email?: string) {
   const pairs = email === undefined ? [] : PAIRS.map(({ name, url, line, linked }) => ({ name, url, line, linked }));
-  return page('Link WhatsApp', `<div id="numbers" class="muted"></div><div id="app" aria-live="polite"></div>`, {
+  return page('WhatsApp MCP', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
     script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)}, PAIRS = ${JSON.stringify(pairs)};\n${PAIR_JS}`,
   });
@@ -130,7 +174,8 @@ var mode = 'qr', view = '', redirecting = false, shownCode = null;
 var tickIcon = '<svg class="tick" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 // which of the person's numbers this page is about: ?n=<slot>, the main one if left out
-var N = Number(new URLSearchParams(location.search).get('n') || 1) || 1;
+var Q = new URLSearchParams(location.search);
+var N = Number(Q.get('n') || 1) || 1, LINK = Q.get('link');
 function forNumber(path) { return N > 1 && ['/pair/status', '/pair/start', '/pair/relink', '/pair/code'].indexOf(path) >= 0 ? path + '?n=' + N : path; }
 
 function post(path, body) {
@@ -221,6 +266,7 @@ function rejectedScreen(s) {
 }
 
 // someone who never finishes linking can still leave without asking anyone
+var BACK = '<div class="quiet"><a href="/">Back to your numbers</a></div>';
 var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
 
 function wireErase() {
@@ -231,35 +277,216 @@ function wireErase() {
   };
 }
 
-function doneScreen(s) {
+function doneScreen() {
+  // only the sign-in from an agent ends here: finish it. Everyone else goes back to their numbers.
   if (REQ) { screen('finishing', '<h1>' + tickIcon + 'Linked</h1><p>Finishing sign-in...</p>'); return finish(); }
-  var cmd = 'claude mcp add --transport http whatsapp ' + location.origin + '/mcp';
-  if (!screen('done',
-    '<h1>' + tickIcon + 'WhatsApp is linked</h1>' +
-    '<p class="stat" id="summary"></p><p class="err" id="fullnote"></p><p class="muted" id="unnamed"></p>' +
-    '<div class="section"><h2>Connect your assistant</h2>' +
-    '<p>In Claude Code, run this, then type <code>/mcp</code> and sign in:</p>' +
-    '<div class="cmd"><code id="cmd"></code><button id="copy" type="button">Copy</button></div>' +
-    '<p class="muted">In other MCP clients, add <code id="url"></code> as an MCP server.</p></div>' +
-    '<div class="section" id="pairsbox"></div>' +
-    '<div class="section" id="emailbox"></div>' +
-    '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="relink" type="button">Unlink and scan again</button>' +
-    '<button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>')) { summarize(s); return; }
-  summarize(s);
-  el('cmd').textContent = cmd; el('url').textContent = location.origin + '/mcp';
-  showEmail();
-  showPairs();
-  el('copy').onclick = function () {
-    var b = el('copy');
-    function done(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy'; }, 1800); }
-    if (navigator.clipboard) navigator.clipboard.writeText(cmd).then(function () { done('Copied'); }, function () { done('Select it'); }); else done('Select it');
+  location.replace('/');
+}
+
+function finish() {
+  if (redirecting) return; redirecting = true;
+  post('/pair/finish', { req: REQ }).then(function (r) { return r.json(); }).then(function (j) {
+    if (j.redirectTo) location.href = j.redirectTo;
+    else { redirecting = false; el('app').insertAdjacentHTML('beforeend', '<p class="err">' + (j.error || 'Could not finish sign-in.') + '</p>'); }
+  });
+}
+
+function tick() {
+  get('/pair/status').then(function (s) {
+    if (s.rejected) rejectedScreen(s);
+    else if (s.paired && s.running && REQ) importScreen(s);
+    else if (s.paired) return doneScreen();
+    else {
+      if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
+      else codeScreen();
+    }
+    setTimeout(tick, 1500);
+  }).catch(function (e) {
+    if (e.message === 'expired') {
+      app.innerHTML = '<h1>Session expired</h1><p>Sign in again to continue.</p><a class="button" href="/setup">Sign in</a>';
+    } else { setTimeout(tick, 3000); }
+  });
+}
+
+// ---------- the dashboard: a card per number, then the agents ----------
+// Labels, phone numbers and agent names come from people, so they only ever go in as text (h() below), never as HTML.
+
+function h(tag, props, kids) {
+  var e = document.createElement(tag);
+  for (var k in props || {}) {
+    if (k === 'text') e.textContent = props[k];
+    else if (k === 'on') e.onclick = props[k];
+    else if (k === 'cls') e.className = props[k];
+    else e.setAttribute(k, props[k]);
+  }
+  (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+  return e;
+}
+function ago(ms) {
+  if (!ms) return 'Not yet';
+  var m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'Just now';
+  if (m < 60) return m + ' min ago';
+  if (m < 48 * 60) return Math.round(m / 60) + ' h ago';
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+function copyButton(label, value) {
+  var b = h('button', { type: 'button', text: label });
+  b.onclick = function () {
+    function said(t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1800); }
+    if (navigator.clipboard) navigator.clipboard.writeText(value).then(function () { said('Copied'); }, function () { said('Select it'); });
+    else said('Select it');
   };
-  el('relink').onclick = function () {
-    el('relinkRow').innerHTML = '<span>Unlink this phone? Your stored messages are kept.</span> <button class="primary" id="yes" type="button">Unlink</button> <button class="text" id="no" type="button">Cancel</button>';
-    el('no').onclick = function () { view = ''; };
-    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Unlinking...'; post('/pair/relink').then(function () { location.reload(); }); };
-  };
+  return b;
+}
+
+var busy = false, refreshTimer = null, last = null;
+
+function dashboard(r) {
+  last = r;
+  if (busy) return;
+  app.textContent = '';
+  app.appendChild(h('h1', { text: r.numbers.length > 1 ? 'Your numbers' : 'Your number' }));
+  var cards = h('div', { cls: 'cards' });
+  r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
+  app.appendChild(cards);
+  if (r.max > 1 && r.numbers.length < r.max) app.appendChild(addButton());
+  if (r.max > 1) app.appendChild(h('p', { cls: 'muted hint', text: 'Your agent can do all of this too. Ask it to add, link, rename or remove a number.' }));
+  app.appendChild(agentsSection());
+  var email = h('section', { cls: 'section', id: 'emailbox' }); app.appendChild(email); showEmail();
+  var pairs = h('section', { cls: 'section', id: 'pairsbox' }); app.appendChild(pairs); showPairs();
+  app.appendChild(h('div', { cls: 'quiet' }, [h('div', { cls: 'row', id: 'relinkRow' }, [
+    h('button', { cls: 'text', id: 'erase', type: 'button', text: 'Delete everything' }), h('a', { href: '/signout', text: 'Sign out' })])]));
   wireErase();
+  clearTimeout(refreshTimer);
+  var importing = r.numbers.some(function (n) { return n.running; });
+  refreshTimer = setTimeout(loadDashboard, importing ? 3000 : 30000);
+}
+function loadDashboard() { return get('/pair/numbers').then(dashboard); }
+function hold() { busy = true; clearTimeout(refreshTimer); }
+function release() { busy = false; loadDashboard(); }
+
+function card(n) {
+  var body = h('div', { cls: 'card-body' });
+  var pill, extra = [];
+  if (n.rejected) pill = ['Too big', 'warn'];
+  else if (n.paired && n.running) pill = ['Importing', 'busy'];
+  else if (n.paired && n.full) pill = ['Full', 'warn'];
+  else if (n.paired) pill = ['Linked', 'ok'];
+  else pill = ['Not linked', 'warn'];
+
+  var name = h('div', { cls: 'name' }, [h('div', { cls: 'label', text: n.label }), n.phone ? h('div', { cls: 'phone', text: n.phone }) : null]);
+  body.appendChild(h('div', { cls: 'card-head' }, [name, h('span', { cls: 'pill ' + pill[1], text: pill[0] })]));
+
+  var actions = h('div', { cls: 'actions' });
+  function act(label, fn, cls) { actions.appendChild(h('button', { type: 'button', cls: cls || '', text: label, on: fn })); }
+  function confirmIn(question, yes, go) {
+    hold();
+    actions.textContent = ''; actions.className = 'actions ask';
+    actions.appendChild(h('span', { text: question }));
+    var y = h('button', { type: 'button', cls: 'danger', text: yes });
+    y.onclick = function () { y.disabled = true; y.textContent = 'Working...'; go().then(function () { busy = false; loadDashboard(); }); };
+    actions.appendChild(y);
+    actions.appendChild(h('button', { type: 'button', text: 'Cancel', on: release }));
+    y.focus();
+  }
+  function rename() {
+    hold();
+    var input = h('input', { 'aria-label': 'New name for this number', maxlength: '40' }); input.value = n.label;
+    var form = h('form', { cls: 'rename' }, [input, h('button', { cls: 'primary', type: 'submit', text: 'Save' }), h('button', { type: 'button', cls: 'text', text: 'Cancel', on: release })]);
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      if (!input.value.trim()) return input.focus();
+      post('/pair/numbers/label', { slot: n.slot, label: input.value }).then(release);
+    };
+    name.replaceWith(form); actions.remove(); input.focus(); input.select();
+  }
+
+  if (n.paired && n.running) {
+    var pct = typeof n.progress === 'number' ? n.progress : null;
+    body.appendChild(h('div', { cls: 'meter' + (pct === null ? ' wait' : '') }, [h('i', pct === null ? {} : { style: 'width:' + Math.max(4, pct) + '%' })]));
+    body.appendChild(h('p', { cls: 'muted', text: n.messages ? fmt(n.messages) + ' messages from ' + fmt(n.chats) + ' chats so far' + (pct === null ? '' : ' (' + pct + '%)') : 'Waiting for WhatsApp to send the history...' }));
+  } else if (n.paired) {
+    body.appendChild(h('div', { cls: 'stats' }, [
+      h('div', {}, [h('span', { cls: 'k', text: 'Last sync' }), h('span', { cls: 'v', text: ago(n.lastPull) })]),
+      h('div', {}, [h('span', { cls: 'k', text: 'Messages' }), h('span', { cls: 'v', text: fmt(n.messages || 0) })]),
+    ]));
+    if (n.limits && n.limits.messages) {
+      var used = Math.min(100, Math.round(100 * (n.messages || 0) / n.limits.messages));
+      body.appendChild(h('div', { cls: 'meter' }, [h('i', { style: 'width:' + Math.max(1, used) + '%' })]));
+      body.appendChild(h('p', { cls: 'muted', text: n.full ? 'This number reached the size limit, so new messages are no longer added.' : used + '% of the ' + fmt(n.limits.messages) + '-message limit' }));
+    }
+    act('Rename', rename);
+    act('Unlink', function () { confirmIn('Unlink this phone? Its messages stay here.', 'Unlink', function () { return post('/pair/relink' + (n.slot > 1 ? '?n=' + n.slot : '')); }); }, 'danger');
+  } else {
+    body.appendChild(h('p', { cls: 'muted', text: n.rejected
+      ? 'WhatsApp sent more history than this service takes, so nothing was kept and the phone was unlinked.'
+      : 'Link it with a QR code, or with a code you type into WhatsApp on that phone.' }));
+    var q = '/?n=' + n.slot + '&link=';
+    body.appendChild(h('div', { cls: 'linkbtns' }, [h('a', { cls: 'button', href: q + 'qr', text: 'Scan QR code' }), h('a', { cls: 'button ghost', href: q + 'code', text: 'Use a code' })]));
+    act('Rename', rename);
+  }
+  if (n.slot > 1 && !(n.paired && n.running)) act('Remove', function () {
+    confirmIn('Remove this number and its messages?', 'Remove', function () { return post('/pair/numbers/remove', { slot: n.slot }); });
+  }, 'danger');
+
+  var art = h('article', { cls: 'card', 'aria-label': n.label }, [body]);
+  if (actions.childNodes.length) art.appendChild(actions);
+  return art;
+}
+
+function addButton() {
+  var b = h('button', { type: 'button', cls: 'add', text: '+ Add a number' });
+  b.onclick = function () {
+    hold();
+    var input = h('input', { 'aria-label': 'Name for the new number', placeholder: 'A name, like Work', maxlength: '40' });
+    var err = h('p', { cls: 'err', role: 'alert' });
+    var form = h('form', { cls: 'addform' }, [h('div', { cls: 'row' }, [input, h('button', { cls: 'primary', type: 'submit', text: 'Add' }), h('button', { type: 'button', cls: 'text', text: 'Cancel', on: release })]), err]);
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      post('/pair/numbers', { label: input.value }).then(function (x) { return x.json(); }).then(function (j) {
+        if (j.slot) release(); else err.textContent = j.error || 'Could not add a number.';
+      });
+    };
+    b.replaceWith(form); input.focus();
+  };
+  return b;
+}
+
+function agentsSection() {
+  var sec = h('section', { cls: 'section', 'aria-labelledby': 'agentsh' }, [h('h2', { id: 'agentsh', text: 'Agents' })]);
+  var list = h('div', { cls: 'list' }, [h('p', { cls: 'muted', text: 'Loading...' })]);
+  var url = location.origin + '/mcp', cmd = 'claude mcp add --transport http whatsapp ' + url;
+  var how = h('details', { cls: 'how-agent' }, [
+    h('summary', { text: 'Connect another agent' }),
+    h('p', { text: 'In Claude, ChatGPT or Grok, add this address as a connector, then sign in:' }),
+    h('div', { cls: 'cmd' }, [h('code', { text: url }), copyButton('Copy', url)]),
+    h('p', { text: 'In Claude Code, run this, then type /mcp and sign in:' }),
+    h('div', { cls: 'cmd' }, [h('code', { text: cmd }), copyButton('Copy', cmd)]),
+  ]);
+  sec.appendChild(list); sec.appendChild(how);
+  get('/pair/agents').then(function (r) {
+    list.textContent = '';
+    if (!r.agents || !r.agents.length) {
+      list.appendChild(h('p', { cls: 'muted', text: 'No agent is connected yet.' }));
+      how.open = true; how.querySelector('summary').textContent = 'Connect an agent';
+      return;
+    }
+    var box = h('div', { cls: 'rows' });
+    r.agents.forEach(function (a) {
+      var row = h('div', { cls: 'agent' }, [h('span', {}, [h('span', { cls: 'aname', text: a.name }), h('span', { cls: 'muted', text: ' connected ' + new Date(a.since * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) })])]);
+      var d = h('button', { type: 'button', cls: 'text', text: 'Disconnect' });
+      d.onclick = function () {
+        hold();
+        d.replaceWith(h('span', { cls: 'ask' }, [
+          h('button', { type: 'button', cls: 'text danger', text: 'Disconnect', on: function () { this.disabled = true; post('/pair/agents/disconnect', { id: a.id }).then(release); } }),
+          h('button', { type: 'button', cls: 'text', text: 'Cancel', on: release })]));
+      };
+      row.appendChild(d); box.appendChild(row);
+    });
+    list.appendChild(box);
+  }).catch(function () { list.textContent = ''; });
+  return sec;
 }
 
 function showPairs() {
@@ -287,71 +514,26 @@ function showEmail() {
   }
 }
 
-function summarize(s) {
-  el('summary').textContent = fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats are stored and ready.';
-  el('fullnote').innerHTML = s.full ? 'This account has reached the size limit for this service, so new messages are no longer being added.' + (s.contact ? ' Message <a href="https://x.com/' + s.contact + '" rel="noopener">@' + s.contact + '</a> on X.' : '') : '';
-  el('unnamed').textContent = s.unnamed ? fmt(s.unnamed) + ' chats are known only by phone number. Ask your agent to find their names in your contacts.' : '';
+// Linking one number (from a card, or the very first one): the QR or code screens, then back to the dashboard.
+function startLinking(label) {
+  if (label) document.title = 'Link ' + label;
+  post('/pair/start').then(tick);
 }
 
-function finish() {
-  if (redirecting) return; redirecting = true;
-  post('/pair/finish', { req: REQ }).then(function (r) { return r.json(); }).then(function (j) {
-    if (j.redirectTo) location.href = j.redirectTo;
-    else { redirecting = false; el('app').insertAdjacentHTML('beforeend', '<p class="err">' + (j.error || 'Could not finish sign-in.') + '</p>'); }
-  });
-}
-
-function tick() {
-  get('/pair/status').then(function (s) {
-    if (s.rejected) rejectedScreen(s);
-    else if (s.paired && s.running) importScreen(s);
-    else if (s.paired) doneScreen(s);
-    else {
-      if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
-      else codeScreen();
-    }
-    setTimeout(tick, 1500);
-  }).catch(function (e) {
-    if (e.message === 'expired') {
-      app.innerHTML = '<h1>Session expired</h1><p>Sign in again to continue.</p><a class="button" href="/setup">Sign in</a>';
-    } else { setTimeout(tick, 3000); }
-  });
-}
-
-// The person's numbers, under whatever screen is showing. Labels are theirs, so they go in as text, never as HTML.
-function numbersBox() {
-  var box = el('numbers');
-  if (REQ) { box.remove(); return; }
-  get('/pair/numbers').then(function (r) {
-    if (!r.numbers || r.max < 2) return;
-    box.textContent = '';
-    var lead = document.createElement('span'); lead.textContent = r.numbers.length > 1 ? 'Your numbers:' : 'Number:'; box.appendChild(lead);
-    r.numbers.forEach(function (n) {
-      var name = n.slot === N ? document.createElement('strong') : document.createElement('a');
-      if (n.slot !== N) name.href = n.slot === 1 ? '/' : '/?n=' + n.slot;
-      name.textContent = n.label + (n.paired ? '' : ' (not linked yet)');
-      box.appendChild(name);
-    });
-    var row = box;
-    function button(label, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'text'; b.textContent = label; b.onclick = fn; row.appendChild(b); }
-    if (r.numbers.length < r.max) button('+ Add a number', function () {
-      var label = prompt('A name for the new number, like Work or Personal');
-      if (label === null) return;
-      post('/pair/numbers', { label: label }).then(function (x) { return x.json(); }).then(function (j) {
-        if (j.slot) location.href = '/?n=' + j.slot; else alert(j.error || 'Could not add a number.');
-      });
-    });
-    button('Rename', function () {
-      var label = prompt('A new name for this number');
-      if (label) post('/pair/numbers/label', { slot: N, label: label }).then(function () { location.reload(); });
-    });
-    if (N > 1) button('Remove', function () {
-      if (!confirm('Remove this number and the messages stored for it? Your other numbers stay as they are.')) return;
-      post('/pair/numbers/remove', { slot: N }).then(function () { location.href = '/'; });
-    });
-  }).catch(function () {});
-}
-
-numbersBox();
-post('/pair/start').then(tick);
+if (REQ) startLinking();
+else get('/pair/numbers').then(function (r) {
+  var me = r.numbers.filter(function (n) { return n.slot === N; })[0];
+  var anyLinked = r.numbers.some(function (n) { return n.paired; });
+  if (me && !me.paired && (LINK || (!anyLinked && r.numbers.length === 1))) {
+    if (LINK === 'code') mode = 'code';
+    if (anyLinked || r.numbers.length > 1) LEAVE = BACK;
+    startLinking(r.numbers.length > 1 ? me.label : '');
+  } else {
+    if (LINK) history.replaceState(null, '', '/');
+    dashboard(r);
+  }
+}).catch(function (e) {
+  if (e.message === 'expired') app.innerHTML = '<h1>Session expired</h1><p>Sign in again to continue.</p><a class="button" href="/setup">Sign in</a>';
+  else startLinking();
+});
 `;
