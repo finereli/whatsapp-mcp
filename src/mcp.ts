@@ -53,6 +53,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   let slot = 1;
   const multi = numbers.length > 1;
   let firstCallSeen = false;
+  const account = (main as { id?: { toString(): string } }).id?.toString() ?? '';
   const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
   const pickNumber = (v?: string | number) => {
     if (v === undefined || v === '') return 1;
@@ -99,7 +100,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         }
         return r;
       }
-      finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, ok })); }
+      // `a` is the account's object id, the same id Cloudflare logs for the object: no name, number or content
+      finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, ok, a: account, n: slot })); }
     });
   };
 
