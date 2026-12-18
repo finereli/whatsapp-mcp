@@ -15,6 +15,26 @@ export class Registry extends DurableObject {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS emails (user TEXT PRIMARY KEY, email TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (issue INTEGER PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS stats (day TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind, key)) WITHOUT ROWID`);
+  }
+
+  // ---------- where visitors come from, and how far signups get (counts per day, nothing about anyone) ----------
+
+  /** Add one to today's count of `kind`/`key`: a visit from a site, a step in signing up, an agent app connecting. */
+  bump(kind: string, key: string) {
+    const day = new Date().toISOString().slice(0, 10);
+    this.ctx.storage.sql.exec(`INSERT INTO stats (day, kind, key, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, kind, key) DO UPDATE SET n = n + 1`, day, kind.slice(0, 20), key.slice(0, 64));
+  }
+
+  /** The counts for the last `days` days, newest first: { day, visit: {site: n}, step: {...}, agent: {...} }. */
+  stats(days = 30): Record<string, unknown>[] {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+    const out = new Map<string, Record<string, any>>();
+    for (const r of this.ctx.storage.sql.exec<{ day: string; kind: string; key: string; n: number }>(`SELECT day, kind, key, n FROM stats WHERE day >= ? ORDER BY day DESC, n DESC`, since)) {
+      const d = out.get(r.day) ?? out.set(r.day, { day: r.day }).get(r.day)!;
+      (d[r.kind] ??= {})[r.key] = r.n;
+    }
+    return [...out.values()];
   }
 
   count(): number {

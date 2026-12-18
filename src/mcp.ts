@@ -52,6 +52,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   const main = wa;
   let slot = 1;
   const multi = numbers.length > 1;
+  let firstCallSeen = false;
   const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
   const pickNumber = (v?: string | number) => {
     if (v === undefined || v === '') return 1;
@@ -91,7 +92,12 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
           slot = s;
           wa = s === 1 ? main : await unlockedNumber(env, who, s);
         }
-        const r = await handler(...args); ok = !r?.isError; return r;
+        const r = await handler(...args); ok = !r?.isError;
+        if (ok && !firstCallSeen && !NUMBER_TOOLS_SKIP.has(name)) { // the first real use of a number, for stats; never in the way
+          firstCallSeen = true;
+          try { await wa.firstCall(); } catch {}
+        }
+        return r;
       }
       finally { console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, ok })); }
     });

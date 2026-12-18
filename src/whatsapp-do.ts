@@ -180,6 +180,19 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
   /** This account has had the current notice, shown or skipped. */
   markNotice() { this.setMeta('notice', NOTICE.id); }
+  /** A step in this number's life, for the operator's funnel (/debug?u=stats). Counts, never who. */
+  private milestone(step: string) {
+    if (!this.env.REGISTRY || this.env.OWNER_PASSWORD) return; // only the hosted service keeps stats
+    this.ctx.waitUntil(this.env.REGISTRY.get(this.env.REGISTRY.idFromName('seats')).bump('step', step).catch(() => {}));
+  }
+  /** The first tool call an agent makes on this number. True once, then false. */
+  firstCall(): boolean {
+    if (this.meta('first_call')) return false;
+    this.setMeta('first_call', '1');
+    if (this.meta('ever_linked')) this.milestone('first_tool_call'); // numbers linked before counting began don't count
+    return true;
+  }
+
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
@@ -212,6 +225,10 @@ export class WhatsAppStore extends DurableObject<Env> {
     const counted = countingSql(sql, this.writes);
     const auth = sqliteAuthState(counted, vault, (paired) => {
       const v = paired ? '1' : '0';
+      if (paired && this.meta('paired') !== '1') { // a phone just linked (or relinked), not an old link reloading
+        this.milestone(this.meta('ever_linked') ? 'relink' : 'link');
+        this.setMeta('ever_linked', '1');
+      }
       if (this.meta('paired') !== v) this.setMeta('paired', v);
     }, this.writes);
     this.unlocked = { dek, vault, auth, store: new Store(counted, tx, vault, this.writes) };

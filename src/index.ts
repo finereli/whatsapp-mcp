@@ -74,6 +74,28 @@ async function seatsFull(env: Env, limit: number): Promise<boolean> {
 }
 const noteSeats = (taken: number) => { seatCache = { at: Date.now(), taken }; };
 
+/** Count one visit or step for the operator's stats (/debug?u=stats), without slowing the response or failing it. */
+function bump(env: Env, ctx: ExecutionContext | undefined, kind: string, key: string) {
+  if (serverMode(env) !== 'multi') return;
+  const p = seatRegistry(env).bump(kind, key).catch(() => {}); // an object still on the previous code has no bump
+  if (ctx) ctx.waitUntil(p);
+}
+const BOT = /bot|crawl|spider|slurp|preview|fetch|curl|wget|python|httpx|go-http|node|axios|headless|lighthouse|monitor/i;
+/**
+ * Where a front-page visitor came from: a ?ref= tag if the link had one, else the referring site's name (never the
+ * page or anything after it), else "direct". Bots are counted apart so they don't look like people.
+ */
+function visitSource(request: Request, url: URL): string {
+  if (BOT.test(request.headers.get('user-agent') ?? '')) return '(bot)';
+  const ref = (url.searchParams.get('ref') ?? '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32);
+  if (ref) return `ref:${ref}`;
+  try {
+    const host = new URL(request.headers.get('referer') ?? '').hostname.replace(/^www\./, '').toLowerCase();
+    if (host && host !== url.hostname) return host;
+  } catch {}
+  return 'direct';
+}
+
 function pinOk(request: Request, env: Env) {
   // x-debug-token is the same PIN under a name a credential proxy can inject (a cloud agent's environment)
   const sent = request.headers.get('x-pin') ?? request.headers.get('x-debug-token');
@@ -85,6 +107,14 @@ function pinOk(request: Request, env: Env) {
 
 async function completeOauth(env: Env, oauth: unknown, who: Identity) {
   const props: McpProps = { userId: who.userId, dek: who.dek.toString('base64') };
+  // stats: which agent app connected, and whether it's this account's first. Never in the way of connecting.
+  try {
+    const first = !(await env.OAUTH_PROVIDER.listUserGrants(who.userId, { limit: 1 })).items.length;
+    const client = await env.OAUTH_PROVIDER.lookupClient((oauth as { clientId: string }).clientId);
+    const registry = seatRegistry(env);
+    await registry.bump('agent', (client?.clientName || 'unnamed').trim().toLowerCase());
+    if (first) await registry.bump('step', 'first_agent');
+  } catch {}
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request: oauth as any, userId: who.userId, scope: ['whatsapp'], metadata: {}, props,
   });
@@ -152,7 +182,7 @@ async function milestone(env: Env, taken: number, limit: number, signups: number
 }
 
 const ownerHandler = {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     const p = url.searchParams.get('p') ?? '';
@@ -164,6 +194,7 @@ const ownerHandler = {
     // Someone signed in lands on their dashboard. Everyone else gets the front page.
     if (path === '/') {
       const who = await readSession(env, cookieValue(request, SESSION_COOKIE));
+      if (!who && request.method === 'GET') bump(env, ctx, 'visit', visitSource(request, url));
       return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : (hosted ? hostedLanding(url.origin, { signupLimit, maxMessages: limitsOf(env).messages, full: await seatsFull(env, signupLimit) }) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) })));
     }
     // The logo, and the plain-text page an assistant reads when someone pastes "set this up for me".
@@ -181,9 +212,11 @@ const ownerHandler = {
     if (path === '/authorize') {
       const oauth = await env.OAUTH_PROVIDER.parseAuthRequest(request);
       const client = await env.OAUTH_PROVIDER.lookupClient(oauth.clientId);
+      bump(env, ctx, 'step', 'start_from_agent');
       return html(consentPage(client?.clientName ?? 'An app', await startSignIn(env, url.origin, { oauth }), await seatsFull(env, signupLimit), signupLimit));
     }
     if (path === '/setup') {
+      if (request.method === 'GET' && !BOT.test(request.headers.get('user-agent') ?? '')) bump(env, ctx, 'step', 'start_from_site');
       // ?again=1: go through Google even with a session, so the email on file gets added or updated
       return url.searchParams.get('again') !== '1' && (await readSession(env, cookieValue(request, SESSION_COOKIE)))
         ? Response.redirect(`${url.origin}/`, 302)
@@ -364,6 +397,7 @@ const ownerHandler = {
       const registry = seatRegistry(env);
       if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
       if (url.searchParams.get('u') === 'signups') return json(await registry.days());
+      if (url.searchParams.get('u') === 'stats') return json(await registry.stats(Number(url.searchParams.get('days') ?? 30) || 30));
       if (url.searchParams.get('u') === 'emails') {
         // with each account's object id, which is what Cloudflare's logs and analytics show
         return json((await registry.emailsWithUsers()).map((r) => ({ email: r.email, at: r.at, user: r.user, object: env.WA.idFromName(r.user).toString() })));
