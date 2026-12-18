@@ -274,6 +274,7 @@ var BACK = '<div class="quiet"><a href="/">Back to your numbers</a></div>';
 var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
 
 function wireErase() {
+  if (!el('erase')) return; // a number linked from its card has a way back instead
   el('erase').onclick = function () {
     el('relinkRow').innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button>';
     el('no').onclick = function () { view = ''; };
