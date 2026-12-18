@@ -654,6 +654,8 @@ export class WhatsAppStore extends DurableObject<Env> {
           auth: this.auth.state,
           logger: silent((lvl, a) => this.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
           syncFullHistory: true,
+          // no custom `browser`: WhatsApp lists this as "Google Chrome (Mac OS)", but a name of our own (tried
+          // Dec 2026) made linking by phone code fail, and that is the only way to link from a phone alone
           markOnlineOnConnect: false, // stay invisible so the phone keeps notifying
           generateHighQualityLinkPreview: false,
           getMessage: async () => undefined,
