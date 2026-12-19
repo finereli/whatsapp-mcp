@@ -441,21 +441,22 @@ export class WhatsAppStore extends DurableObject<Env> {
    * Pull, but answer within `waitMs` (less if a pull was already running). A pull that isn't done by then carries on
    * in the background and the answer says so, with what has arrived so far.
    */
-  async pullFor(waitMs = ANSWER_MS): Promise<SessionResult> {
+  async pullFor(waitMs = ANSWER_MS, joinMs = JOIN_MS): Promise<SessionResult> {
     const joining = Boolean(this.session);
     const started = Date.now();
     const session = this.pull();
-    const timeout = new Promise<null>((r) => setTimeout(() => r(null), joining ? Math.min(waitMs, JOIN_MS) : waitMs));
+    const timeout = new Promise<null>((r) => setTimeout(() => r(null), joining ? Math.min(waitMs, joinMs) : waitMs));
     const done = await Promise.race([session, timeout]);
     return done ?? { reason: 'still_running', added: this.sessionAdded, ms: Date.now() - started, failed: false, running: true };
   }
 
   /** Pull if the store is older than maxAgeMs. Returns null if it was fresh enough. */
-  async pullIfStale(maxAgeMs: number): Promise<SessionResult | null> {
+  /** `waitMs`: how long to wait for the pull, including one already running, before answering anyway. */
+  async pullIfStale(maxAgeMs: number, waitMs?: number): Promise<SessionResult | null> {
     if (Date.now() - this.lastPull() < maxAgeMs) return null;
     const f = this.lastFailure();
     if (f && !this.session && Date.now() - f.at < RETRY_MS) throw new Error(`${f.reason}. ${FAILURE_HINT}`);
-    const r = await this.pullFor();
+    const r = waitMs ? await this.pullFor(waitMs, waitMs) : await this.pullFor();
     if (r.failed) throw new Error(`${r.reason}. ${FAILURE_HINT}`);
     return r;
   }

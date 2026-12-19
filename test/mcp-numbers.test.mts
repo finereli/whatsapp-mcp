@@ -11,6 +11,8 @@ const state: Record<string, Num> = {
   'u1#2': { label: 'Work', paired: true, phone: '+14155550123', messages: 120 },
 };
 const calls: string[] = [];
+let delivering = false;
+const pullWaits: (number | undefined)[] = [];
 function stub(name: string) {
   const s = () => (state[name] ??= { label: '?', paired: false, phone: null, messages: 0 });
   return {
@@ -28,7 +30,8 @@ function stub(name: string) {
     destroy: async () => { calls.push(`destroy ${name}`); delete state[name]; },
     requestPairingCode: async (phone: string) => { calls.push(`code ${name} ${phone}`); return 'ABCD-1234'; },
     pendingNotice: async () => null, markNotice: async () => {},
-    pullIfStale: async () => null,
+    pullIfStale: async (_age: number, waitMs?: number) => { pullWaits.push(waitMs); return delivering ? { running: true, added: 40, reason: 'still_running', ms: 1, failed: false } : null; },
+    whatsNew: async () => ({ cursor: 17, total: 0, rest: [], chats: [] }),
     listChats: async () => [{ name: `a chat on ${name}`, is_group: 0, messages: 3, last_ts: 1797600000, jid: '1@s.whatsapp.net' }],
   };
 }
@@ -78,4 +81,18 @@ assert.match(await call('remove_whatsapp_number', { number: 'Holiday' }), /^Remo
 assert.deepEqual(calls, ['createAccount u1#3', 'code u1#3 +351912345678', 'logout u1#2', 'destroy u1#3']);
 assert.match(await call('whatsapp_numbers'), /Office \| not linked yet/);
 ok('unlink keeps messages, remove deletes, the main number stays');
+
+// whats_new mid-backlog: WhatsApp delivers oldest first, so an empty answer must not read as "nothing was sent"
+delivering = true;
+let wn = await call('whats_new', {});
+assert.match(wn, /still delivering a backlog/);
+assert.doesNotMatch(wn, /Nothing new/);
+assert.equal(pullWaits.at(-1), 45_000, 'whats_new waits longer than other reads');
+wn = await call('whats_new', { cursor: 'c17' });
+assert.match(wn, /again in a minute with the same cursor/);
+delivering = false;
+assert.match(await call('whats_new', {}), /Nothing new in the last 24 hours/);
+await call('list_chats', {});
+assert.equal(pullWaits.at(-1), undefined, 'other reads keep the default wait');
+ok('whats_new waits for a backlog and never says "nothing new" while one is arriving');
 console.log('\nall passed');

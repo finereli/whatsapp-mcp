@@ -13,6 +13,8 @@ import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
 
 const STALE_MS = 10 * 60_000;
+/** How long whats_new waits for WhatsApp before answering with what has arrived (other reads wait 20 seconds). */
+const WHATS_NEW_WAIT_MS = 45_000;
 /** What an agent hears while a big backlog is still arriving from WhatsApp. */
 const RUNNING_NOTE = (added: number) =>
   `WhatsApp is still delivering new messages (${added} so far), and the sync carries on in the background for up to 3 minutes. Call sync_now again in a minute to get the rest.`;
@@ -105,8 +107,11 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     });
   };
 
+  /** Was WhatsApp still delivering when the last fresh() answered? */
+  let stillDelivering = false;
   /** Top up from WhatsApp; never let a failed pull block reading what we already have. */
-  const fresh = async (): Promise<string> => {
+  const fresh = async (waitMs?: number): Promise<string> => {
+    stillDelivering = false;
     let notice = '';
     try {
       if (!(await wa.isPaired())) return slot === 1 ? `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n` : `This number is not linked yet: link_whatsapp_number links it.\n\n`;
@@ -118,7 +123,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         await wa.markNotice();
         if (!emailed) notice = `${n.text}\n\n`;
       }
-      const r = await wa.pullIfStale(STALE_MS);
+      const r = await wa.pullIfStale(STALE_MS, waitMs);
+      stillDelivering = Boolean(r?.running);
       return notice + (r?.running ? `(${RUNNING_NOTE(r.added)} What follows may be missing the newest messages.)\n\n` : '');
     } catch (e: any) {
       return notice + `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
@@ -246,7 +252,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       annotations: { readOnlyHint: true },
     },
     async ({ cursor, hours, per_chat, max_chats }) => {
-      const note = await fresh();
+      // WhatsApp hands over a backlog oldest first, so an answer given mid-backlog is missing exactly the newest
+      // messages, which are the point of this tool. Wait longer than other reads do (a day's backlog fits).
+      const note = await fresh(WHATS_NEW_WAIT_MS);
       const after = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : undefined;
       if (cursor && after === undefined) return { ...text(`"${cursor}" isn't a cursor from whats_new. Leave it out to look back by hours.`), isError: true };
       const since = Math.floor(Date.now() / 1000) - hours * 3600;
@@ -256,6 +264,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       };
       const next = `Next time, pass cursor "c${r.cursor}" to get only what arrives after this.`;
       const span = after !== undefined ? 'since your last check' : `in the last ${hours} hours`;
+      // never a plain "nothing new" while the newest messages may not have arrived yet
+      if (!r.total && stillDelivering) return text(`WhatsApp is still delivering a backlog of older messages, so nothing ${span} has arrived yet. That doesn't mean nothing was sent: call whats_new again in a minute${after !== undefined ? ' with the same cursor' : ''}. ${next}`);
       if (!r.total) return text(note + `Nothing new ${span}. ${next}`);
       const blocks = r.chats.map((c) => {
         const head = `## ${c.name}${c.group ? ' [group]' : ''} | ${c.count} new | ${c.jid}`;
