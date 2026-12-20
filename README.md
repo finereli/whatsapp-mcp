@@ -23,7 +23,7 @@ Or let your assistant walk you through it. Paste this into Claude, ChatGPT or Gr
 
 It works with your personal WhatsApp, not only Business numbers, and from your assistant on your phone, the web or the desktop. Nothing runs on your computer.
 
-It's free for now, for the first 1,000 people, with a size limit per account. I may charge a small fee later to cover hosting and maintenance. To unlink WhatsApp and erase everything, press one button on your dashboard.
+It's free for personal use, with a size limit per account. Later, I plan to charge businesses. To unlink WhatsApp and erase everything, press one button on your dashboard.
 
 Your messages are encrypted at rest with a key that comes from your sign-in. I run the login service, so in principle I could derive that key; "What it guarantees" below says exactly what that means. If you'd rather not trust me, [run your own copy](#run-your-own-copy) on Cloudflare or with Docker, with a key from a password only you know. Anyone can also run it as a service for other people: see "Running it for other people".
 

@@ -28,10 +28,7 @@ const waitlistCss = `<style>
 export function hostedLanding(origin: string, caps: { signupLimit?: number; maxMessages?: number; full?: boolean } = {}): string {
   const mcp = `${origin}/mcp`;
   const full = Boolean(caps.full);
-  const free = caps.signupLimit
-    ? `It's free for the first ${caps.signupLimit.toLocaleString('en-US')} people${caps.maxMessages ? `, with room for ${caps.maxMessages.toLocaleString('en-US')} messages each` : ''}.`
-    : "It's free while it's in beta.";
-  const fee = ' I may charge a small fee later to cover hosting and maintenance.';
+  const free = `I'm keeping it free for personal use${caps.maxMessages ? `, with room for ${caps.maxMessages.toLocaleString('en-US')} messages per account` : ''}. Later, I plan to charge businesses.`;
   const content: LandingContent = {
     name: 'WhatsApp MCP',
     icon,
@@ -80,7 +77,7 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
       { h: 'Everything is encrypted', p: 'Your messages and contact names are stored encrypted with AES-256-GCM, under a key that comes from your sign-in. To unlink WhatsApp and erase everything, press one button on your dashboard.' },
       { h: 'Nothing to install or set up', p: 'You don\'t install anything or keep anything running. Ask from Claude, ChatGPT or Grok on your phone, on the web or on the desktop.' },
       { h: 'Safe read-only access', p: 'Your assistant can\'t send, edit or delete anything in WhatsApp. Nothing goes out in your name, so the risk to your account stays low.' },
-      { h: 'Free for now', p: free + fee },
+      { h: 'Free for personal use', p: free },
     ] },
     closing: { h: 'Everything in your WhatsApp, one question away.', button: full ? 'Join the waitlist' : 'Connect WhatsApp', href: full ? '#wl-email' : '/setup' },
     more: { h: 'One more thing', p: 'WhatsApp MCP works really well with this too.', products: [
