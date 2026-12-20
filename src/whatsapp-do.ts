@@ -15,7 +15,7 @@ import { WriteTally, countingSql } from './write-tally.js';
 import { NOTICE } from './notice.js';
 import { liveIntervals } from './polyfills.js';
 import { DurableObject } from 'cloudflare:workers';
-import { makeWASocket, DisconnectReason } from '@whiskeysockets/baileys';
+import { makeWASocket, DisconnectReason, proto } from '@whiskeysockets/baileys';
 import type { WASocket } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-generator';
 import { sqliteAuthState } from './auth-state.js';
@@ -39,6 +39,14 @@ const PAIR_MAX_MS = 10 * 60_000;
 const PAIR_ABANDON_MS = 3 * 60_000;
 /** A pull keeps going in the background this long, held open by the alarm, so a big backlog lands in one go. */
 const PULL_MAX_MS = 3 * 60_000;
+/** A message this close to now means the backlog is in and what's arriving is live, so a pull can end. */
+const CAUGHT_UP_S = 60;
+/** After that, wait this long for the rest of the same burst, then end. */
+const CAUGHT_UP_GRACE_MS = 3_000;
+/** This many messages that wouldn't decrypt in one pull means the encryption sessions are broken: tell the agent. */
+const UNDECRYPTABLE_WARN = 10;
+/** Digits and WhatsApp ids out of a log line: pairing logs say what happened, never whose number. */
+const redact = (s: string) => s.replace(/[\w.+-]*@(s\.whatsapp\.net|lid|g\.us)/g, '<jid>').replace(/\+?\d[\d\s-]{5,}\d/g, '<n>');
 /** How long a caller waits for a pull before getting an answer and a note that it's still running. */
 const ANSWER_MS = 20_000;
 /** How long a caller waits on a pull someone else already started. */
@@ -193,6 +201,15 @@ export class WhatsAppStore extends DurableObject<Env> {
     return true;
   }
 
+  /** The pairing log of the running session, if it is a pairing. */
+  private trail: ((step: string, extra?: Record<string, unknown>) => void) | null = null;
+
+  /** Messages the last pull couldn't decrypt, when there were enough to mean the encryption sessions are broken. */
+  undecryptable(): { n: number; at: number } | null {
+    const v = this.meta('undecryptable');
+    return v ? JSON.parse(v) : null;
+  }
+
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
@@ -292,14 +309,16 @@ export class WhatsAppStore extends DurableObject<Env> {
     };
     // a code request that failed earlier leaves its number behind as the account's identity, and then the socket
     // tries to log in as that number instead of offering a fresh pairing, so start from clean credentials
-    if (!this.auth.isPaired() && this.auth.state.creds.me) this.resetPairing();
+    if (!this.auth.isPaired() && this.auth.state.creds.me) { this.trail?.('reset_previous_code'); this.resetPairing(); }
     for (let attempt = 0; ; attempt++) {
       try {
         this.pairingCode = await (await ready()).requestPairingCode(digits);
         this.note('pairing code issued');
+        this.trail?.('code_issued', { attempt });
         return this.pairingCode;
       } catch (e: any) {
         this.note(`pairing code failed: ${e?.message}`);
+        this.trail?.('code_failed', { attempt, why: redact(String(e?.message ?? '')).slice(0, 120) });
         if (!this.auth.isPaired()) this.resetPairing();
         if (attempt >= 1) throw e;
       }
@@ -379,7 +398,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), failure: this.lastFailure(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), failure: this.lastFailure(), undecryptable: this.undecryptable(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
   }
 
   lastPull(): number {
@@ -623,7 +642,16 @@ export class WhatsAppStore extends DurableObject<Env> {
       let restarts = 0;
       let opened = false;
       let triedLive = false;
+      let caughtUpAt = 0;
+      let backlogAt = 0;
+      let undecryptable = 0;
+      let qrs = 0;
       const touch = () => { lastActivity = Date.now(); };
+      /** Linking by phone code sometimes fails on WhatsApp's side with no reason given: log each step, numbers removed. */
+      const trail = (step: string, extra: Record<string, unknown> = {}) => {
+        if (opts.pairing) console.log(JSON.stringify({ pairing: { step, s: Math.round((Date.now() - started) / 1000), code: Boolean(this.pairingCode), ...extra } }));
+      };
+      this.trail = trail;
       const baseCount = this.store.counts().messages;
       const limits = limitsOf(this.env);
 
@@ -658,8 +686,14 @@ export class WhatsAppStore extends DurableObject<Env> {
             if (this.lastFailure()) this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'pull_failed'`);
           }
         }
+        if (opened && !opts.pairing) {
+          if (undecryptable >= UNDECRYPTABLE_WARN) this.setMeta('undecryptable', JSON.stringify({ n: undecryptable, at: Date.now() }));
+          else if (!undecryptable && this.meta('undecryptable')) this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'undecryptable'`);
+        }
+        trail('end', { reason });
+        this.trail = null;
         this.note(`session end: ${reason}, +${this.sessionAdded} messages`);
-        console.log(JSON.stringify({ pull: { reason, pairing: opts.pairing, ms: Date.now() - started, added: this.sessionAdded, writes: this.writes.take() } }));
+        console.log(JSON.stringify({ pull: { reason, pairing: opts.pairing, ms: Date.now() - started, added: this.sessionAdded, undecryptable, writes: this.writes.take() } }));
         resolve({ reason, added: this.sessionAdded, ms: Date.now() - started, failed });
       };
 
@@ -670,7 +704,11 @@ export class WhatsAppStore extends DurableObject<Env> {
         const sock = makeWASocket({
           ...waVersion(),
           auth: this.auth.state,
-          logger: silent((lvl, a) => this.note(`${lvl}: ${a.map(show).join(' ').slice(0, 300)}`)),
+          logger: silent((lvl, a) => {
+            const line = `${lvl}: ${a.map(show).join(' ').slice(0, 300)}`;
+            this.note(line);
+            trail('log', { line: redact(line) });
+          }),
           syncFullHistory: true,
           // no custom `browser`: WhatsApp lists this as "Google Chrome (Mac OS)", but a name of our own (tried
           // Dec 2026) made linking by phone code fail, and that is the only way to link from a phone alone
@@ -687,9 +725,11 @@ export class WhatsAppStore extends DurableObject<Env> {
 
             if (ev['connection.update']) {
               const u = ev['connection.update'];
-              if (u.qr) { this.qr = u.qr; this.phase = 'qr'; this.note('qr'); }
-              if (u.receivedPendingNotifications) { backlogDelivered = true; this.note('backlog delivered'); }
+              if (u.qr) { this.qr = u.qr; this.phase = 'qr'; this.note('qr'); if (++qrs <= 2 || this.pairingCode) trail('qr', { n: qrs }); }
+              if (u.isNewLogin) trail('new_login');
+              if (u.receivedPendingNotifications) { backlogDelivered = true; backlogAt = Date.now(); this.note('backlog delivered'); }
               if (u.connection === 'open') {
+                trail('open', { paired: this.auth.isPaired() });
                 this.qr = null;
                 this.phase = 'syncing';
                 opened = true;
@@ -702,6 +742,7 @@ export class WhatsAppStore extends DurableObject<Env> {
               if (u.connection === 'close') {
                 const code = (u.lastDisconnect?.error as any)?.output?.statusCode;
                 this.note(`close ${code}`);
+                trail('close', { status: code ?? null, why: redact(String((u.lastDisconnect?.error as any)?.message ?? '')).slice(0, 120), paired: this.auth.isPaired() });
                 if (code === DisconnectReason.loggedOut) {
                   this.auth.clear();
                   await finish('logged_out');
@@ -733,7 +774,17 @@ export class WhatsAppStore extends DurableObject<Env> {
               if (typeof h.progress === 'number') this.historyProgress = h.progress;
               this.note(`history chunk: ${h.messages?.length ?? 0} msgs, progress ${h.progress ?? '-'}`);
             }
-            if (ev['messages.upsert']) this.sessionAdded += this.store.ingestMessages(ev['messages.upsert'].messages);
+            if (ev['messages.upsert']) {
+              const msgs = ev['messages.upsert'].messages;
+              this.sessionAdded += this.store.ingestMessages(msgs);
+              const nowS = Date.now() / 1000;
+              for (const m of msgs) {
+                // a broken session ("Bad MAC"); not the ad messages that arrive unencrypted by design
+                if (m.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT) { if (m.messageStubParameters?.[0] !== 'Message absent from node') undecryptable++; }
+                // WhatsApp hands over the backlog oldest first, so a message from the last minute means we're at now
+                else if (!caughtUpAt && Number(m.messageTimestamp ?? 0) >= nowS - CAUGHT_UP_S) { caughtUpAt = Date.now(); this.note('caught up'); }
+              }
+            }
             if (ev['messaging-history.set'] || ev['messages.upsert']) await guard();
             if (ev['lid-mapping.update']) this.store.addAlias(ev['lid-mapping.update'].lid, ev['lid-mapping.update'].pn);
             if (ev['contacts.upsert']) this.store.upsertContacts(ev['contacts.upsert']);
@@ -757,7 +808,9 @@ export class WhatsAppStore extends DurableObject<Env> {
         if (this.holds) return;
         // a first link waits for WhatsApp's own "100%"; a plain pull just waits for quiet
         const historyDone = !opts.pairing || this.historyProgress === 100;
-        if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) void finish('idle');
+        if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) return void finish('idle');
+        // a busy number never goes quiet for idleMs, so a pull would run to maxMs for a trickle of live messages
+        if (!opts.pairing && backlogDelivered && caughtUpAt && now - Math.max(caughtUpAt, backlogAt) > CAUGHT_UP_GRACE_MS) void finish('caught_up');
       }, 1000);
 
       connect();

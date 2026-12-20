@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { initSchema, isLegacy, matches, migrateLegacy, parseQuery, Store } from '../src/store.ts';
 import { sqliteAuthState } from '../src/auth-state.ts';
-import { decryptMedia } from '../src/media.ts';
+import { decryptMedia, downloadMedia } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
 import { fileIssue } from '../src/feedback.ts';
 import { mintMediaLink, readMediaLink, readSession } from '../src/auth.ts';
@@ -647,6 +647,17 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
   check('reactions are left out', !r2.chats.some((x) => x.messages.some((m) => m.type === 'reaction')), null);
   const r3 = ws.whatsNew({ since: now - 3600, perChat: 1, maxChats: 1 });
   check('per-chat and chat limits, with the rest counted', r3.chats.length === 1 && r3.chats[0].messages.length === 1 && r3.rest.length === 1, r3);
+}
+
+// a 403 from WhatsApp's file servers is an expired signed link: ask the phone to re-upload, like 404 and 410
+{
+  const real = globalThis.fetch;
+  for (const status of [403, 404, 410, 500]) {
+    globalThis.fetch = (async () => new Response('', { status })) as typeof fetch;
+    const r: any = await downloadMedia({ url: 'https://mmg.whatsapp.net/x', key: Buffer.alloc(32).toString('base64'), k: 'image' } as any, 1e6).catch((e) => ({ threw: String(e) }));
+    check(`download ${status} ${status === 500 ? 'is a plain failure' : 'counts as expired'}`, status === 500 ? !r.expired : r.expired === true, r);
+  }
+  globalThis.fetch = real;
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

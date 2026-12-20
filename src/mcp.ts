@@ -15,6 +15,9 @@ import { FAILURE_HINT } from './pull-outcome.js';
 const STALE_MS = 10 * 60_000;
 /** How long whats_new waits for WhatsApp before answering with what has arrived (other reads wait 20 seconds). */
 const WHATS_NEW_WAIT_MS = 45_000;
+/** What an agent hears when this number's encryption sessions with WhatsApp are broken. */
+const UNDECRYPTABLE = (n: number) =>
+  `${n} messages in the last sync could not be decrypted, so some chats are probably missing messages. This happens when WhatsApp's encryption session for this linked device breaks. Relinking fixes it: call relink, and the owner scans a new QR code. Stored messages are kept.`;
 /** What an agent hears while a big backlog is still arriving from WhatsApp. */
 const RUNNING_NOTE = (added: number) =>
   `WhatsApp is still delivering new messages (${added} so far), and the sync carries on in the background for up to 3 minutes. Call sync_now again in a minute to get the rest.`;
@@ -125,6 +128,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       }
       const r = await wa.pullIfStale(STALE_MS, waitMs);
       stillDelivering = Boolean(r?.running);
+      // broken encryption sessions lose messages silently, so say it on every read until a pull comes through clean
+      const u = await wa.undecryptable().catch(() => null); // an object still on the previous code has no undecryptable
+      if (u) notice += `(${UNDECRYPTABLE(u.n)})\n\n`;
       return notice + (r?.running ? `(${RUNNING_NOTE(r.added)} What follows may be missing the newest messages.)\n\n` : '');
     } catch (e: any) {
       return notice + `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
@@ -436,7 +442,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
       const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${FAILURE_HINT}` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
-      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      const broken = i.undecryptable ? ` ${UNDECRYPTABLE(i.undecryptable.n)}` : '';
+      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed}${broken} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
     },
   );
 

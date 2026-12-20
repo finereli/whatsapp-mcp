@@ -12,6 +12,7 @@ const state: Record<string, Num> = {
 };
 const calls: string[] = [];
 let delivering = false;
+let broken = false;
 const pullWaits: (number | undefined)[] = [];
 function stub(name: string) {
   const s = () => (state[name] ??= { label: '?', paired: false, phone: null, messages: 0 });
@@ -31,6 +32,7 @@ function stub(name: string) {
     requestPairingCode: async (phone: string) => { calls.push(`code ${name} ${phone}`); return 'ABCD-1234'; },
     pendingNotice: async () => null, markNotice: async () => {},
     pullIfStale: async (_age: number, waitMs?: number) => { pullWaits.push(waitMs); return delivering ? { running: true, added: 40, reason: 'still_running', ms: 1, failed: false } : null; },
+    undecryptable: async () => (name === 'u1' && broken ? { n: 42, at: 1 } : null),
     whatsNew: async () => ({ cursor: 17, total: 0, rest: [], chats: [] }),
     listChats: async () => [{ name: `a chat on ${name}`, is_group: 0, messages: 3, last_ts: 1797600000, jid: '1@s.whatsapp.net' }],
   };
@@ -95,4 +97,11 @@ assert.match(await call('whats_new', {}), /Nothing new in the last 24 hours/);
 await call('list_chats', {});
 assert.equal(pullWaits.at(-1), undefined, 'other reads keep the default wait');
 ok('whats_new waits for a backlog and never says "nothing new" while one is arriving');
+// a number whose encryption sessions broke loses messages silently: every read says so, with the fix
+broken = true;
+assert.match(await call('list_chats', {}), /42 messages in the last sync could not be decrypted[\s\S]*call relink/);
+broken = false;
+assert.doesNotMatch(await call('list_chats', {}), /could not be decrypted/);
+ok('reads warn about undecryptable messages until a clean sync');
+
 console.log('\nall passed');
