@@ -50,13 +50,14 @@ The MCP endpoint is ${mcp} (streamable HTTP, OAuth with dynamic client registrat
 Walk the user through these steps. They have to do the first one themselves, in a browser. Don't ask for their password, and don't paste their messages anywhere.
 
 1. They open ${origin} and ${hosted ? 'choose "Get started". They sign in with Google, then' : 'sign in with the password set for this server, then'} scan the QR code with WhatsApp on their phone (Settings, Linked Devices, Link a Device). The first time they link their WhatsApp account, it takes a minute or two to import their old messages.
-2. They add ${mcp} in your app as a remote MCP server (some apps call it a custom connector) and sign in when asked.
-   - Claude on the web or desktop: Settings, Connectors, add a custom connector with that URL.
+2. They add ${mcp} in your app as a remote MCP server and sign in with the same Google account. Before giving them steps, read ${origin}/connect.txt: it has dated, checked steps for each app, and the mistakes people make. Short versions:
+   - ChatGPT: on chatgpt.com in a browser, Plugins, the plus button, Add custom MCP server, OAuth, Create as a plugin. OpenAI's help center only lists Business, Enterprise and Edu for this, so on Plus or Pro the option may be missing or load no tools. Not the desktop app's Settings, MCP servers: that is Codex, and only works on that computer.
+   - Claude (web, desktop, phone): Settings, Connectors, + Add, Add custom connector.
    - Claude Code: run  claude mcp add --transport http whatsapp ${mcp}  and then type /mcp to sign in.
-   - ChatGPT: Settings, Connectors, add a custom MCP server with that URL (it may need developer mode).
-   - Grok and other apps: add it as a remote MCP server or connector with that URL.
-   Menus change between apps and versions. If they can't find the setting, tell them to look for "connectors", "MCP" or "custom tools".
-3. Once they're connected, you have these tools: list_chats, get_messages, search_messages (give it several queries at once), unnamed_chats, set_contact_names, sync_now, link_status, relink.
+   - Codex or the ChatGPT desktop app: Settings, MCP servers, Add server, Streamable HTTP, then Authenticate. Or  codex mcp add whatsapp --url ${mcp}  and  codex mcp login whatsapp
+   - Grok: grok.com/connectors, + Add Connector, Other.
+   These menus change often. If what the user sees doesn't match, read the app's own docs (linked from ${origin}/connect.txt) instead of guessing, and don't have them build a plugin or a custom app to wrap this server.
+3. Check that it worked by calling link_status. If you can't see that tool, it isn't connected, whatever the app shows. Once it is, you have these tools: list_chats, get_messages, search_messages (give it several queries at once), unnamed_chats, set_contact_names, sync_now, link_status, relink.
 
 ## Be straight with the user about
 

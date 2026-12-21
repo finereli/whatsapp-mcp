@@ -20,6 +20,7 @@ import { CANARY_CRON, check, runCanary } from './canary.js';
 import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
 import { llmsTxt } from './landing.js';
+import { connectPage, connectText } from './connect.js';
 import { landingPage } from './landing.js';
 import { hostedLanding } from './home.js';
 import { privacyPage } from './privacy.js';
@@ -115,8 +116,11 @@ async function completeOauth(env: Env, oauth: unknown, who: Identity) {
     await registry.bump('agent', (client?.clientName || 'unnamed').trim().toLowerCase());
     if (first) await registry.bump('step', 'first_agent');
   } catch {}
+  // Refresh tokens are issued either way. offline_access is echoed back when asked for, because ChatGPT looks for it
+  // and may drop the connection when the first token expires if it isn't granted.
+  const asked = (oauth as { scope?: string[] }).scope ?? [];
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
-    request: oauth as any, userId: who.userId, scope: ['whatsapp'], metadata: {}, props,
+    request: oauth as any, userId: who.userId, scope: asked.includes('offline_access') ? ['whatsapp', 'offline_access'] : ['whatsapp'], metadata: {}, props,
   });
   return redirectTo;
 }
@@ -204,6 +208,9 @@ const ownerHandler = {
     if (path === '/apple-touch-icon.png') return asset(APPLE_TOUCH_ICON, 'image/png');
     if (path === '/og.png') return asset(SOCIAL_CARD, 'image/png');
     if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit)), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+    // How to add the endpoint in each assistant: a page for people, the same text for an assistant helping them.
+    if (path === '/connect') return html(connectPage(url.origin));
+    if (path === '/connect.txt') return new Response(connectText(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
     if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact));
     if (path === '/tos') return html(tosPage(env.OPERATOR_NAME, hosted, contact));
     if (path === '/signout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': sessionCookie('', 0) } });
@@ -435,7 +442,7 @@ const oauth = new OAuthProvider({
   authorizeEndpoint: '/authorize',
   tokenEndpoint: '/token',
   clientRegistrationEndpoint: '/register',
-  scopesSupported: ['whatsapp'],
+  scopesSupported: ['whatsapp', 'offline_access'],
   refreshTokenTTL: 10 * 365 * 24 * 60 * 60,
 });
 

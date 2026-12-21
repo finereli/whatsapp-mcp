@@ -13,9 +13,11 @@ Built by [@finereli](https://x.com/finereli). Questions and bug reports go in an
 1. Open [whatsapp.finereli.com](https://whatsapp.finereli.com), choose **Connect WhatsApp**, sign in with Google and scan the QR code with your phone, the same way you'd link WhatsApp Web. The first time, it takes a minute or two to bring in your recent messages.
 2. Set up a connector in your assistant with `https://whatsapp.finereli.com/mcp`, and sign in with Google when it asks.
    - Claude: go to Settings, Connectors, Add custom connector.
-   - ChatGPT: go to Settings, Connectors, and add a custom MCP server (you may need to turn on developer mode).
+   - ChatGPT: on chatgpt.com, open Plugins, select the plus button, then Add custom MCP server, and choose OAuth. OpenAI's help center only lists Business, Enterprise and Edu plans for this, so on a personal plan the option may be missing. The desktop app's Settings, MCP servers is for Codex, and doesn't carry over to chatgpt.com or your phone.
    - Grok: add it as a custom connector.
    - Claude Code: `claude mcp add --transport http whatsapp https://whatsapp.finereli.com/mcp`, then `/mcp`.
+
+   [whatsapp.finereli.com/connect](https://whatsapp.finereli.com/connect) has the full steps for each app (Codex and Cursor too), with the date each was last checked.
 
 Or let your assistant walk you through it. Paste this into Claude, ChatGPT or Grok:
 
@@ -98,9 +100,9 @@ Wrangler prints your URL, something like `https://whatsapp-mcp.your-name.workers
    claude mcp add --transport http whatsapp https://your-url/mcp
    ```
 
-   Then type `/mcp`. ChatGPT calls an MCP server a connector; Grok and anything else that speaks MCP works the same way.
+   Then type `/mcp`. Steps for ChatGPT, Claude, Codex, Grok, Cursor and others are on your copy's `/connect` page (and as plain text at `/connect.txt`).
 
-   The front page also has Claude, ChatGPT and Grok buttons. Each copies a message ("Set up WhatsApp for me via your-url. Read your-url/llms.txt and walk me through it.") and opens the assistant, so you paste it there. `/llms.txt` is a plain-text page written for the assistant: where the MCP endpoint is, the steps the person has to do themselves, and what to tell them honestly.
+   The front page also has Claude, ChatGPT and Grok buttons. Each copies a message ("Set up WhatsApp for me via your-url. Read your-url/llms.txt and walk me through it.") and opens the assistant, so you paste it there. `/llms.txt` is a plain-text page written for the assistant: where the MCP endpoint is, the steps the person has to do themselves, and what to tell them honestly. It points the assistant to `/connect.txt` for the steps in each app. Those come from `src/connect.ts`, and each one says when it was last checked against the app's docs.
 
 The first sign-in with `OWNER_PASSWORD` creates your account. After that your account's own password is what counts, so changing the secret later does nothing. If you want your own domain, see the comments at the bottom of `wrangler.jsonc`.
 

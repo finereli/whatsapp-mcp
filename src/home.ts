@@ -49,7 +49,7 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
     action: full ? undefined : { label: 'Connect WhatsApp', href: '/setup', icon: whatsappMark(20), second: { label: 'GitHub', href: REPO } },
     install: { label: 'Then add it to', tabs: [
       { tab: 'Claude', how: 'Go to Settings, Connectors, Add custom connector. Paste this and sign in with Google:', code: mcp },
-      { tab: 'ChatGPT', how: 'Go to Settings, Connectors, and add a custom MCP server (you may need to turn on developer mode). Paste this and sign in with Google:', code: mcp },
+      { tab: 'ChatGPT', how: 'On chatgpt.com, open Plugins, select the plus button, then Add custom MCP server. Paste this, choose OAuth and sign in with Google:', code: mcp },
       { tab: 'Grok', how: 'Add this as a custom connector (a remote MCP server) and sign in with Google:', code: mcp },
     ] },
     picture: {
@@ -69,7 +69,7 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
     ] },
     bridge: { h: 'Set it up once, from your phone', steps: [
       { h: 'Sign in and scan a QR code', p: 'Sign in with Google, then scan the code with WhatsApp, the same way you\'d link WhatsApp Web. The first time you link your account, it takes a minute or two to bring in your recent messages.' },
-      { h: 'Add it to your assistant', p: 'In Claude, ChatGPT or Grok, add this address as a connector and sign in with Google.', extra: `<div class="cmd"><code>${esc(mcp)}</code></div>` },
+      { h: 'Add it to your assistant', p: 'In Claude, ChatGPT or Grok, add this address as a connector and sign in with Google.', extra: `<div class="cmd"><code>${esc(mcp)}</code></div><p><a href="/connect">Steps for each app</a></p>` },
       { h: 'Ask about anything in your chats', p: 'Your assistant can search personal chats and groups in one go, turn voice notes into text, open photos and documents, and list the chats where someone is still waiting for your reply.' },
     ] },
     worth: { h: 'Worth knowing', items: [

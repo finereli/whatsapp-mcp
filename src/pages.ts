@@ -469,12 +469,17 @@ function agentsSection() {
     h('div', { cls: 'cmd' }, [h('code', { text: url }), copyButton('Copy', url)]),
     h('p', { text: 'In Claude Code, run this, then type /mcp and sign in:' }),
     h('div', { cls: 'cmd' }, [h('code', { text: cmd }), copyButton('Copy', cmd)]),
+    h('p', {}, [h('a', { href: '/connect', text: 'Steps for ChatGPT, Claude, Codex, Grok and others' })]),
   ]);
   sec.appendChild(list); sec.appendChild(how);
   get('/pair/agents').then(function (r) {
     list.textContent = '';
     if (!r.agents || !r.agents.length) {
       list.appendChild(h('p', { cls: 'muted', text: 'No agent is connected yet.' }));
+      // An app that says it's connected but never shows up here was usually added somewhere that doesn't sign in.
+      list.appendChild(h('p', { cls: 'muted' }, [
+        'Apps show up here once you sign in from them. If yours says it\\'s connected and it isn\\'t listed, it was probably added somewhere that never asks you to sign in, such as the ChatGPT desktop app\\'s MCP servers settings. ',
+        h('a', { href: '/connect', text: 'Steps for each app' }), '.']));
       how.open = true; how.querySelector('summary').textContent = 'Connect an agent';
       return;
     }
