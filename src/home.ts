@@ -6,6 +6,7 @@
 import { renderLanding, type LandingContent } from './page.js';
 import { whatsappMark } from './fleet.js';
 import { iconLinks } from './ui.js';
+import { homeTabs } from './connect-page.js';
 import { fullLine, waitlistForm } from './pages.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
@@ -47,11 +48,7 @@ export function hostedLanding(origin: string, caps: { signupLimit?: number; maxM
       ? `<p><strong>Full for now.</strong> ${esc(fullLine(caps.signupLimit ?? 0))} Already signed up? <a href="/setup">Sign in</a>.</p>${waitlistForm('landing')}`
       : undefined,
     action: full ? undefined : { label: 'Connect WhatsApp', href: '/setup', icon: whatsappMark(20), second: { label: 'GitHub', href: REPO } },
-    install: { label: 'Then add it to', tabs: [
-      { tab: 'Claude', how: 'Go to Settings, Connectors, Add custom connector. Paste this and sign in with Google:', code: mcp },
-      { tab: 'ChatGPT', how: 'On chatgpt.com, open Plugins, select the plus button, then Add custom MCP server. Paste this, choose OAuth and sign in with Google:', code: mcp },
-      { tab: 'Grok', how: 'Add this as a custom connector (a remote MCP server) and sign in with Google:', code: mcp },
-    ] },
+    install: { label: 'Then add it to', tabs: homeTabs(origin) },
     picture: {
       kind: 'claude',
       connector: 'WhatsApp',

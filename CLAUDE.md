@@ -8,4 +8,4 @@ The hosted instance deploys with `wrangler.local.jsonc`, which git ignores. The 
 
 # Setup steps for each assistant
 
-`src/connect.ts` holds the steps for adding the MCP endpoint in ChatGPT, Claude, Codex, Grok and the rest, served as `/connect`, `/connect.txt` and in `/llms.txt`. They go stale as the apps change. `docs/connecting-agents.md` says how to check them, and `scripts/agent-funnel.mjs` shows which kinds of app register but never sign in.
+`src/connect.ts` is pwa-kit's copy of the steps for adding the MCP endpoint in ChatGPT, Claude, Codex, Gemini, Grok and the rest. Change them in the kit, not here. `src/connect-page.ts` serves them as `/connect`, `/connect.txt`, the home page tabs and in `/llms.txt`. They go stale as the apps change. `docs/connecting-agents.md` says how to check them, and `scripts/agent-funnel.mjs` shows which kinds of app register but never sign in.

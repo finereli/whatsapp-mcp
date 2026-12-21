@@ -20,7 +20,7 @@ import { CANARY_CRON, check, runCanary } from './canary.js';
 import { xHandle } from './ui.js';
 import { APPLE_TOUCH_ICON, FAVICON_32, FAVICON_SVG, SOCIAL_CARD } from './brand.js';
 import { llmsTxt } from './landing.js';
-import { connectPage, connectText } from './connect.js';
+import { connectPage, connectText } from './connect-page.js';
 import { landingPage } from './landing.js';
 import { hostedLanding } from './home.js';
 import { privacyPage } from './privacy.js';

@@ -6,6 +6,7 @@
 import { baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
 import { fullLine, waitlistCss, waitlistForm } from './pages.js';
 import { PAIRS } from './pairs.js';
+import { connectShortLines } from './connect-page.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 const REPO_API = 'https://api.github.com/repos/finereli/whatsapp-mcp';
@@ -51,12 +52,8 @@ Walk the user through these steps. They have to do the first one themselves, in 
 
 1. They open ${origin} and ${hosted ? 'choose "Get started". They sign in with Google, then' : 'sign in with the password set for this server, then'} scan the QR code with WhatsApp on their phone (Settings, Linked Devices, Link a Device). The first time they link their WhatsApp account, it takes a minute or two to import their old messages.
 2. They add ${mcp} in your app as a remote MCP server and sign in with the same Google account. Before giving them steps, read ${origin}/connect.txt: it has dated, checked steps for each app, and the mistakes people make. Short versions:
-   - ChatGPT: on chatgpt.com in a browser, Plugins, the plus button, Add custom MCP server, OAuth, Create as a plugin. OpenAI's help center only lists Business, Enterprise and Edu for this, so on Plus or Pro the option may be missing or load no tools. Not the desktop app's Settings, MCP servers: that is Codex, and only works on that computer.
-   - Claude (web, desktop, phone): Settings, Connectors, + Add, Add custom connector.
-   - Claude Code: run  claude mcp add --transport http whatsapp ${mcp}  and then type /mcp to sign in.
-   - Codex or the ChatGPT desktop app: Settings, MCP servers, Add server, Streamable HTTP, then Authenticate. Or  codex mcp add whatsapp --url ${mcp}  and  codex mcp login whatsapp
-   - Grok: grok.com/connectors, + Add Connector, Other.
-   These menus change often. If what the user sees doesn't match, read the app's own docs (linked from ${origin}/connect.txt) instead of guessing, and don't have them build a plugin or a custom app to wrap this server.
+${connectShortLines(origin)}
+   For ChatGPT, OpenAI's help center only lists Business, Enterprise and Edu, so on Plus or Pro the option may be missing or load no tools. The ChatGPT desktop app's Settings, MCP servers is Codex: it only works on that computer, not on chatgpt.com, the phone or in scheduled tasks. These menus change often. If what the user sees doesn't match, read the app's own docs (linked from ${origin}/connect.txt) instead of guessing, and don't have them build a plugin or a custom app to wrap this server.
 3. Check that it worked by calling link_status. If you can't see that tool, it isn't connected, whatever the app shows. Once it is, you have these tools: list_chats, get_messages, search_messages (give it several queries at once), unnamed_chats, set_contact_names, sync_now, link_status, relink.
 
 ## Be straight with the user about

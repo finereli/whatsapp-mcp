@@ -1,12 +1,37 @@
+// pwa-kit: mcp/functions/connect.ts v5
 /**
- * How to add the MCP endpoint in each assistant: one source for the /connect page, /connect.txt (for an
- * assistant walking someone through it), llms.txt and the dashboard. These apps move their menus around
- * often, so each guide says when it was last checked against the app's own docs, and lists those docs.
- * When you check one again, update `checked` even if nothing else changed.
+ * How to add an app's MCP endpoint in each assistant, one guide per assistant. One source for
+ * whatever the app shows: a /connect page, /connect.txt (for an assistant walking someone
+ * through setup), llms.txt, a dashboard, the landing page's tabs, an email.
+ *
+ * The assistants move their menus around often, so each guide says when it was last checked
+ * against the assistant's own docs and lists them. See README "Keeping the connect guides
+ * current" for the monthly check. When you check one again, update `checked` even if nothing
+ * else changed, and bump the item so every app picks it up.
+ *
+ * Most steps hold for any remote MCP server with OAuth and dynamic client registration (what
+ * mcp-auth.ts serves). What differs per app is filled in from ConnectApp: the name to give it,
+ * the short key for command lines and config files, the endpoint, and how to sign in.
+ *
+ * Origin: WhatsApp MCP's src/connect.ts (December 2026), after a user's assistant followed old
+ * ChatGPT steps into the desktop app's Codex settings, where the server never signs in.
  */
-import { esc, page } from './ui.js';
 
-export type Guide = {
+export interface ConnectApp {
+  /** What to call it in the assistant: "WhatsApp", "Pyramid". */
+  name: string;
+  /** For command lines and config files: "whatsapp", "pyramid". */
+  key: string;
+  /** The endpoint: "https://pyramid.finereli.com/mcp". */
+  mcp: string;
+  /** The sign-in sentence, said in the app's words: "Sign in with Google, with the same account you use on this site." */
+  signIn: string;
+  /** The same in a few words, for short lines: "sign in with Google". Defaults to "sign in". */
+  signInShort?: string;
+}
+
+export interface Guide {
+  /** Stable ids, used in links (/import?to=chatgpt) and anchors: chatgpt, claude, claude-code, codex, grok, gemini, cursor, other. */
   id: string;
   name: string;
   /** Where it works, in a few words. */
@@ -15,12 +40,16 @@ export type Guide = {
   checked: string;
   /** Who can do it, when that's limited. */
   who?: string;
-  /** In order. `{mcp}` is replaced with the endpoint. */
+  /** In order. {name}, {key}, {mcp} and {signIn} are filled in from the app. */
   steps: string[];
+  /** One sentence for a tab or a card, ending before the thing to copy ("…paste this and {signInShort}:"). */
+  short: string;
+  /** The thing to copy, when it isn't the endpoint (a command, a config line). */
+  copy?: string;
   /** The mistakes people actually make, and how to tell. */
   watch: string[];
   sources: string[];
-};
+}
 
 export const GUIDES: Guide[] = [
   {
@@ -29,21 +58,22 @@ export const GUIDES: Guide[] = [
     where: 'chatgpt.com in a browser',
     checked: 'December 21, 2026',
     who: "OpenAI's help center only lists Business, Enterprise and Edu workspaces for custom MCP servers. People with personal accounts have connected too, but OpenAI doesn't promise it, and on some personal accounts the option is missing, or ChatGPT says it's connected and loads no tools. On a Business workspace, only an admin or owner can add it.",
+    short: 'On chatgpt.com in a browser, open Plugins, select +, then Add custom MCP server. Name it {name}, choose OAuth, paste this and {signInShort}:',
     steps: [
       'Open chatgpt.com in a browser. OpenAI says custom MCP servers can only be added on the web, not in the phone app.',
       'Open Plugins in the sidebar, select the plus button, then Add custom MCP server.',
-      'Name it WhatsApp, and under Connection enter {mcp}',
+      'Name it {name}, and under Connection enter {mcp}',
       'For authentication, choose OAuth.',
       'Tick "I understand and want to continue", then select Create as a plugin.',
-      'Sign in with Google when asked, with the same Google account you used on this site, and allow access.',
-      'Install the plugin if ChatGPT offers it, start a new chat, type @ and pick WhatsApp.',
+      '{signIn} Allow access when asked.',
+      'Install the plugin if ChatGPT offers it, start a new chat, type @ and pick {name}.',
     ],
     watch: [
-      'If the form asks you to choose between STDIO and Streamable HTTP, or has fields for a bearer token environment variable and headers, you\'re in the desktop app\'s Settings, MCP servers. That screen belongs to Codex. A server added there only works in that app on that computer, not on chatgpt.com, on your phone or in scheduled tasks. Go to chatgpt.com in a browser instead.',
+      "If the form asks you to choose between STDIO and Streamable HTTP, or has fields for a bearer token environment variable and headers, you're in the desktop app's Settings, MCP servers. That screen belongs to Codex. A server added there only works in that app on that computer, not on chatgpt.com, on your phone or in scheduled tasks. Go to chatgpt.com in a browser instead.",
       "Don't use Plugin Creator for this. It writes a plugin file, but it doesn't connect the server or sign you in.",
-      'ChatGPT uses a plugin for the message you @-mention it in. When a follow-up needs new messages, mention WhatsApp again.',
+      'ChatGPT uses a plugin for the message you @-mention it in. When a follow-up needs it again, mention {name} again.',
       "Older instructions say Settings, Connectors, developer mode. That's the legacy flow, and many accounts no longer have it.",
-      "OpenAI doesn't say whether scheduled tasks can use a custom MCP server. Try it, but don't build on it until you've seen a task actually read your messages.",
+      "OpenAI doesn't say whether scheduled tasks can use a custom MCP server. Try it, but don't build on it until you've seen a task actually use it.",
     ],
     sources: [
       'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt',
@@ -58,15 +88,16 @@ export const GUIDES: Guide[] = [
     where: 'claude.ai, the desktop app and the phone app',
     checked: 'December 21, 2026',
     who: 'Every plan, including Free, which allows one custom connector. On a Team or Enterprise plan, an owner adds it once under Organization settings, Connectors, and then each person connects.',
+    short: 'Go to Settings, Connectors, select + Add, then Add custom connector. Paste this, select Connect and {signInShort}:',
     steps: [
       'Open the connectors page (Settings, Connectors).',
       'Select + Add, then Add custom connector.',
       'Enter {mcp} and select Continue.',
       'Leave the sign-in method on OAuth, the one Claude detects, and select Add.',
-      'Select Connect, and sign in with Google with the same account you used on this site.',
+      'Select Connect. {signIn}',
     ],
     watch: [
-      'Once it\'s added on the web, it works in the desktop and phone apps too, because the connection runs from Claude\'s servers, not your device.',
+      "Once it's added on the web, it works in the desktop and phone apps too, because the connection runs from Claude's servers, not your device.",
       'You can turn it on or off for a chat with the + button in the message box, under Connectors.',
     ],
     sources: ['https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp'],
@@ -76,9 +107,11 @@ export const GUIDES: Guide[] = [
     name: 'Claude Code',
     where: 'your terminal',
     checked: 'December 21, 2026',
+    short: 'Run this in your terminal, then type /mcp in Claude Code, choose {key} and {signInShort}:',
+    copy: 'claude mcp add --transport http {key} {mcp}',
     steps: [
-      'Run  claude mcp add --transport http whatsapp {mcp}',
-      'In Claude Code, type /mcp, choose whatsapp and sign in.',
+      'Run  claude mcp add --transport http {key} {mcp}',
+      'In Claude Code, type /mcp, choose {key} and sign in.',
     ],
     watch: [],
     sources: ['https://code.claude.com/docs/en/mcp'],
@@ -88,16 +121,17 @@ export const GUIDES: Guide[] = [
     name: 'Codex and the ChatGPT desktop app',
     where: 'one computer: the ChatGPT desktop app, the Codex CLI and the IDE extension share one setup',
     checked: 'December 21, 2026',
+    short: 'In the ChatGPT desktop app, open Settings, MCP servers, Add server. Choose Streamable HTTP, paste this, then select Authenticate:',
     steps: [
       'In the ChatGPT desktop app, open Settings, then MCP servers, and select Add server.',
-      'Name it whatsapp, choose Streamable HTTP and enter {mcp}. Leave the bearer token and header fields empty.',
+      'Name it {key}, choose Streamable HTTP and enter {mcp}. Leave the bearer token and header fields empty.',
       'Save, then select Restart.',
-      'Select Authenticate next to whatsapp, and sign in with Google.',
-      'From the Codex CLI instead: run  codex mcp add whatsapp --url {mcp}  and then  codex mcp login whatsapp',
+      'Select Authenticate next to {key}. {signIn}',
+      'From the Codex CLI instead: run  codex mcp add {key} --url {mcp}  and then  codex mcp login {key}',
     ],
     watch: [
-      "This only works on the computer where you set it up. For chatgpt.com, the ChatGPT phone app or scheduled tasks, follow the ChatGPT guide instead.",
-      'If it shows as added but no WhatsApp tools appear, it probably still needs Authenticate.',
+      'This only works on the computer where you set it up. For chatgpt.com, the ChatGPT phone app or scheduled tasks, follow the ChatGPT guide instead.',
+      'If it shows as added but no {name} tools appear, it probably still needs Authenticate.',
     ],
     sources: ['https://developers.openai.com/codex/mcp'],
   },
@@ -107,22 +141,46 @@ export const GUIDES: Guide[] = [
     where: 'grok.com and the Grok apps',
     checked: 'December 21, 2026',
     who: 'On Grok Business and Enterprise, a team admin adds it first in the console (console.x.ai, Grok Business, Connectors), and then each person connects at grok.com/connectors.',
+    short: 'Open grok.com/connectors, select + Add Connector, choose Other, paste this and {signInShort}:',
     steps: [
       'Open grok.com/connectors and select + Add Connector.',
       'Choose Other and enter {mcp}',
-      'Sign in with Google when asked.',
+      '{signIn}',
     ],
     watch: ['In the desktop app, the same thing is at the bottom of Connect apps: Add a custom connector, type Remote HTTPS.'],
     sources: ['https://docs.grok.com/grok/connector-management'],
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    where: 'gemini.google.com, and then the Gemini phone app too',
+    checked: 'December 21, 2026',
+    who: "Google lists it for personal Google accounts, in English, for people 18 or over in the US, with Gemini's History on. It isn't available when you sign in to Gemini with a work or school account.",
+    short: 'On gemini.google.com, open Settings, Connected Apps, then Add a custom app. Paste this, select Next and {signInShort}:',
+    steps: [
+      'On a computer, open gemini.google.com. Google says custom apps can only be added on the web.',
+      'At the bottom, select Settings, then Connected Apps. If Connected Apps isn\'t there, open Personal Intelligence first, then Connected Apps.',
+      'Under Custom apps, select Add a custom app (or the field that says to add one) and enter {mcp}',
+      'Leave Advanced features alone: there are no credentials to enter. Select Next.',
+      '{signIn} Allow access when asked.',
+      'In a chat, type @ and pick {name} to make sure Gemini uses it.',
+    ],
+    watch: [
+      "If you don't see Custom apps, check that Gemini's History is on: custom apps are unavailable when it's off.",
+      'Once added on the web, it works in the Gemini phone app too.',
+    ],
+    sources: ['https://support.google.com/gemini/answer/17209137'],
   },
   {
     id: 'cursor',
     name: 'Cursor and Grok Build',
     where: 'the editor, its agents and its terminal app',
     checked: 'December 21, 2026',
+    short: 'Add this to ~/.cursor/mcp.json, then {signInShort} from the MCP settings:',
+    copy: '{ "mcpServers": { "{key}": { "url": "{mcp}" } } }',
     steps: [
-      'Add this to ~/.cursor/mcp.json (or to .cursor/mcp.json in one project):  { "mcpServers": { "whatsapp": { "url": "{mcp}" } } }',
-      'Open the MCP settings (Customize, MCP) and sign in to whatsapp with Google when it asks.',
+      'Add this to ~/.cursor/mcp.json (or to .cursor/mcp.json in one project):  { "mcpServers": { "{key}": { "url": "{mcp}" } } }',
+      'Open the MCP settings (Customize, MCP) and sign in to {key} when it asks.',
     ],
     watch: ['There is no client ID or secret to fill in. Leave out the auth block, and the server registers the app itself.'],
     sources: ['https://docs.grok.com/build/agents-window/mcp'],
@@ -132,69 +190,94 @@ export const GUIDES: Guide[] = [
     name: 'Any other app',
     where: 'anything that speaks MCP',
     checked: 'December 21, 2026',
+    short: 'Add this as a remote MCP server (Streamable HTTP, OAuth, no keys or headers) and {signInShort}:',
     steps: [
       'Look for a setting called connectors, MCP servers, custom tools or integrations.',
       'Add {mcp} as a remote server. If it asks for a transport, choose Streamable HTTP. If it asks how to sign in, choose OAuth, and leave any API key, bearer token or header fields empty.',
-      'Sign in with Google when asked.',
+      '{signIn}',
     ],
     watch: ['The server supports OAuth with dynamic client registration, so there is no client ID or key to copy.'],
     sources: [],
   },
 ];
 
-/** The last step for every app: the only reliable sign that it worked. */
-const VERIFY = 'To check that it worked, have the assistant call the link_status tool. If it can\'t find the tool, it isn\'t connected, whatever the app says. The dashboard on this site also lists every app that has signed in.';
+/** A guide with the app's details filled in. */
+export type FilledGuide = Guide;
 
-const fill = (s: string, mcp: string) => s.replaceAll('{mcp}', mcp);
+const fill = (s: string, app: ConnectApp) =>
+  s.replaceAll('{signInShort}', app.signInShort ?? 'sign in').replaceAll('{name}', app.name).replaceAll('{key}', app.key).replaceAll('{mcp}', app.mcp).replaceAll('{signIn}', app.signIn);
 
-/** For an assistant walking someone through setup: every guide, plain text. */
-export function connectText(origin: string): string {
-  const mcp = `${origin}/mcp`;
-  return `# Connecting an assistant to WhatsApp MCP
+/** One guide by id, filled in, or undefined. */
+export function guide(app: ConnectApp, id: string): FilledGuide | undefined {
+  const g = GUIDES.find((g) => g.id === id);
+  return g && {
+    ...g, who: g.who && fill(g.who, app), steps: g.steps.map((s) => fill(s, app)), watch: g.watch.map((w) => fill(w, app)),
+    short: fill(g.short, app), copy: fill(g.copy ?? '{mcp}', app),
+  };
+}
 
-The MCP endpoint is ${mcp} (Streamable HTTP, OAuth with dynamic client registration). Before this step, the user needs an account on ${origin} with WhatsApp linked.
+/** Every guide, filled in, in the kit's order or with some ids first ("the one you're moving to"). */
+export function guides(app: ConnectApp, first: string[] = []): FilledGuide[] {
+  const rank = (id: string) => (first.includes(id) ? first.indexOf(id) : first.length);
+  return GUIDES.map((g) => guide(app, g.id)!).sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+/** One guide as plain text: for an email, or a short answer from an assistant. */
+export function guideText(g: FilledGuide): string {
+  return [
+    `${g.name} (${g.where}):`,
+    ...g.steps.map((s, i) => `${i + 1}. ${s}`),
+  ].join('\n');
+}
+
+/**
+ * Every guide as plain text, for an assistant walking someone through setup (/connect.txt).
+ * `intro` is the app's own opening (what to do first, how to check it worked).
+ */
+export function connectText(app: ConnectApp, intro: string): string {
+  return `# Connecting an assistant to ${app.name}
+
+The MCP endpoint is ${app.mcp} (Streamable HTTP, OAuth with dynamic client registration).
+
+${intro}
 
 Find the user's app below and give them those steps. If you aren't sure which app or plan they're on, ask first: the steps for ChatGPT on the web and for the ChatGPT desktop app are different, and only one of them works on their phone and in scheduled tasks. These apps change their menus often. Each guide says when it was last checked; if what the user sees doesn't match, read the linked docs rather than guessing.
-
-${VERIFY}
-${GUIDES.map((g) => `
+${guides(app).map((g) => `
 ## ${g.name}
 
 Works in: ${g.where}. Last checked ${g.checked}.
 ${g.who ? `\nWho can: ${g.who}\n` : ''}
-${g.steps.map((s, i) => `${i + 1}. ${fill(s, mcp)}`).join('\n')}
-${g.watch.length ? `\nWatch out for:\n${g.watch.map((w) => `- ${fill(w, mcp)}`).join('\n')}\n` : ''}${g.sources.length ? `\nDocs: ${g.sources.join(' , ')}\n` : ''}`).join('')}`;
+${g.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}
+${g.watch.length ? `\nWatch out for:\n${g.watch.map((w) => `- ${w}`).join('\n')}\n` : ''}${g.sources.length ? `\nDocs: ${g.sources.join(' , ')}\n` : ''}`).join('')}`;
 }
 
-const css = `
-.apps { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; padding: 0; list-style: none; }
-.apps a { display: inline-block; padding: 7px 12px; border: 1px solid var(--rule); border-radius: 999px; text-decoration: none; }
-section.guide { margin-top: 36px; }
-section.guide h2 { margin-bottom: 4px; }
-section.guide ol li, section.guide ul li { margin: 6px 0; }
-section.guide code { word-break: break-all; }
-.checked { font-size: 14px; }
-`;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** The /connect page. */
-export function connectPage(origin: string): string {
-  const mcp = `${origin}/mcp`;
-  const step = (s: string) => esc(fill(s, mcp)).replace(esc(mcp), `<code>${esc(mcp)}</code>`);
-  return page('Connect your assistant', `
-<h1>Connect your assistant</h1>
-<p>First, <a href="/setup">sign in and link WhatsApp</a>. Then add this address in your assistant and sign in with the same Google account:</p>
-<p><code>${esc(mcp)}</code></p>
-<ul class="apps">${GUIDES.map((g) => `<li><a href="#${g.id}">${esc(g.name)}</a></li>`).join('')}</ul>
-<p>${esc(VERIFY)}</p>
-${GUIDES.map((g) => `
-<section class="guide" id="${g.id}">
-<h2>${esc(g.name)}</h2>
-<p class="muted checked">Works in ${esc(g.where)}. Last checked ${esc(g.checked)}.</p>
-${g.who ? `<p>${esc(g.who)}</p>` : ''}
+/**
+ * One guide as an HTML fragment (no page around it): the steps as a list, with the endpoint in
+ * <code>, then who can, what to watch for and the docs. `brief` leaves out all but the steps, for
+ * a tab or a card. The app styles it; classes: .guide, .muted.
+ */
+export function guideHtml(g: FilledGuide, app: ConnectApp, o: { brief?: boolean; heading?: 'h2' | 'h3' | false } = {}): string {
+  const step = (s: string) => esc(s).replaceAll(esc(app.mcp), `<code>${esc(app.mcp)}</code>`);
+  const hx = o.heading === undefined ? 'h2' : o.heading;
+  return `<section class="guide" id="${esc(g.id)}">
+${hx ? `<${hx}>${esc(g.name)}</${hx}>` : ''}
+${o.brief ? '' : `<p class="muted">Works in ${esc(g.where)}. Last checked ${esc(g.checked)}.</p>${g.who ? `\n<p>${esc(g.who)}</p>` : ''}`}
 <ol>${g.steps.map((s) => `<li>${step(s)}</li>`).join('')}</ol>
-${g.watch.length ? `<h3>Watch out for</h3><ul>${g.watch.map((w) => `<li>${step(w)}</li>`).join('')}</ul>` : ''}
-${g.sources.length ? `<p class="muted checked">From ${g.sources.map((u) => `<a href="${esc(u)}" rel="noopener">${esc(new URL(u).host)}</a>`).join(', ')}</p>` : ''}
-</section>`).join('')}
-<p style="margin-top:36px">Still stuck? Open an <a href="https://github.com/finereli/whatsapp-mcp/issues">issue on GitHub</a> with the app, your plan and what you see.</p>
-<p><a href="/">Back</a></p>`, { css });
+${!o.brief && g.watch.length ? `<h3>Watch out for</h3><ul>${g.watch.map((w) => `<li>${step(w)}</li>`).join('')}</ul>` : ''}
+${!o.brief && g.sources.length ? `<p class="muted">From ${g.sources.map((u) => `<a href="${esc(u)}" rel="noopener">${esc(new URL(u).host)}</a>`).join(', ')}</p>` : ''}
+</section>`;
+}
+
+/**
+ * Tabs for a landing page's install box (pwa-kit landing, InstallTab): the short line, the thing
+ * to copy, and a link to the full steps. `connectPath` is where the app serves the full guides
+ * ("/connect"); each tab links to its guide there.
+ */
+export function installTabs(app: ConnectApp, ids: string[], connectPath = '/connect'): Array<{ tab: string; how: string; code: string; more: { label: string; href: string } }> {
+  return ids.flatMap((id) => {
+    const g = guide(app, id);
+    return g ? [{ tab: g.name, how: g.short, code: g.copy!, more: { label: 'Step by step', href: `${connectPath}#${g.id}` } }] : [];
+  });
 }
