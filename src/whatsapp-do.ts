@@ -12,7 +12,6 @@
  * with the QR exposed and a longer leash, so the first full history sync lands.
  */
 import { WriteTally, countingSql } from './write-tally.js';
-import { NOTICE } from './notice.js';
 import { liveIntervals } from './polyfills.js';
 import { DurableObject } from 'cloudflare:workers';
 import { makeWASocket, DisconnectReason, proto } from '@whiskeysockets/baileys';
@@ -24,10 +23,8 @@ import type { MediaKind, MediaRef } from './store.js';
 import { downloadMedia } from './media.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
 import { Vault } from './vault.js';
-import { limitsOf, verdict } from './limits.js';
 import { VERSION_REFUSED, useLiveVersion, waVersion } from './wa-version.js';
 import { FAILURE_HINT, RETRY_MS, pullFailed, type PullFailure } from './pull-outcome.js';
-import { contactText, xHandle } from './ui.js';
 import type { AccountRecord } from './vault.js';
 import type { Env } from './index.js';
 
@@ -75,20 +72,20 @@ const LOCK_AFTER = 5;
 const MAX_LOCK_MS = 60 * 60_000;
 const b64 = (b: ArrayBuffer) => Buffer.from(b).toString('base64');
 
-interface Unlocked { dek: string; vault: Vault; auth: ReturnType<typeof sqliteAuthState>; store: Store }
+export interface Unlocked { dek: string; vault: Vault; auth: ReturnType<typeof sqliteAuthState>; store: Store }
 
 /** A number's label: short, one line, no markup. */
 const cleanLabel = (s: string) => String(s ?? '').replace(/[<>"'`\u0000-\u001f]/g, '').trim().slice(0, 40);
 
 export class WhatsAppStore extends DurableObject<Env> {
-  private unlocked: Unlocked | null = null;
+  protected unlocked: Unlocked | null = null;
   private get auth() { return this.keyed().auth; }
-  private get store() { return this.keyed().store; }
+  protected get store() { return this.keyed().store; }
   private keyed(): Unlocked {
     if (!this.unlocked) throw new Error('locked');
     return this.unlocked;
   }
-  private session: Promise<SessionResult> | null = null;
+  protected session: Promise<SessionResult> | null = null;
   private phase: Phase = 'idle';
   private qr: string | null = null;
   private pairingCode: string | null = null;
@@ -178,21 +175,12 @@ export class WhatsAppStore extends DurableObject<Env> {
     this.setMeta('numbers', JSON.stringify(this.numbers().filter((n) => n.slot !== slot)));
   }
 
-  /** The operator's current notice, once per account (see notice.ts); null if there is none or it was shown. */
-  /** The operator's current notice if this account hasn't had it yet (see notice.ts). Marking it is separate, below. */
-  pendingNotice(now = Date.now()): { text: string; skipIfEmail: boolean } | null {
-    if (!NOTICE.text || now > NOTICE.until || this.meta('notice') === NOTICE.id) return null;
-    const created = this.account().record?.created ?? 0;
-    if (!created || created >= NOTICE.accountsBefore) return null;
-    return { text: NOTICE.text, skipIfEmail: Boolean((NOTICE as { skipIfEmail?: boolean }).skipIfEmail) };
-  }
-  /** This account has had the current notice, shown or skipped. */
-  markNotice() { this.setMeta('notice', NOTICE.id); }
-  /** A step in this number's life, for the operator's funnel (/debug?u=stats). Counts, never who. */
-  private milestone(step: string) {
-    if (!this.env.REGISTRY || this.env.OWNER_PASSWORD) return; // only the hosted service keeps stats
-    this.ctx.waitUntil(this.env.REGISTRY.get(this.env.REGISTRY.idFromName('seats')).bump('step', step).catch(() => {}));
-  }
+  /**
+   * A step in this number's life (link, relink, first_tool_call, ...). Nothing here; a deployment's subclass (see
+   * extension.ts) can count them for its operator. Counts, never who.
+   */
+  protected milestone(_step: string, _kind = 'step', _by = 1) {}
+
   /** The first tool call an agent makes on this number. True once, then false. */
   firstCall(): boolean {
     if (this.meta('first_call')) return false;
@@ -213,10 +201,11 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
-  private meta(k: string): string | null {
+  /** In the clear, no key needed. Protected so a deployment's subclass (see extension.ts) can keep its own flags. */
+  protected meta(k: string): string | null {
     return this.ctx.storage.sql.exec<{ v: string }>(`SELECT v FROM meta WHERE k = ?`, k).toArray()[0]?.v ?? null;
   }
-  private setMeta(k: string, v: string) {
+  protected setMeta(k: string, v: string) {
     this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)`, k, v);
   }
 
@@ -253,7 +242,7 @@ export class WhatsAppStore extends DurableObject<Env> {
 
   private writes = new WriteTally();
 
-  private note(msg: string) {
+  protected note(msg: string) {
     this.events.push(`${new Date().toISOString().slice(11, 19)} ${msg}`);
     if (this.events.length > 80) this.events.shift();
   }
@@ -286,7 +275,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** Begin (or continue) a pairing session. Runs in the alarm so it outlives this request. */
   async startPairing() {
     this.lastPoll = Date.now();
-    this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('rejected', 'full')`);
+    this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'full'`);
     if (!this.session) {
       this.session = this.runSession({ pairing: true, maxMs: PAIR_MAX_MS, idleMs: 8_000 })
         .finally(() => { this.session = null; });
@@ -398,7 +387,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   }
 
   linkInfo() {
-    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), failure: this.lastFailure(), undecryptable: this.undecryptable(), unnamed: this.store.unnamedCount(), ...this.standing(), ...this.store.counts() };
+    return { paired: this.auth.isPaired(), phone: this.phone(), lastPull: this.lastPull(), failure: this.lastFailure(), undecryptable: this.undecryptable(), unnamed: this.store.unnamedCount(), ...this.standing(), ...(this.meta('full') === '1' ? { fullReason: this.fullReason() } : {}), ...this.store.counts() };
   }
 
   lastPull(): number {
@@ -411,42 +400,37 @@ export class WhatsAppStore extends DurableObject<Env> {
     return v ? JSON.parse(v) : null;
   }
 
-  /** Where this account stands against the size limits, for the pages and the agent to explain. */
-  private standing() {
-    const lim = limitsOf(this.env);
-    const rejected = this.meta('rejected');
-    return {
-      rejected: rejected ? (JSON.parse(rejected) as { messages: number; at: number }) : null,
-      full: this.meta('full') === '1',
-      limits: { messages: lim.messages, mb: Math.round(lim.bytes / 1024 / 1024) },
-      contact: xHandle(this.env.CONTACT_X) ?? null,
-    };
+  /**
+   * Anything about this number a deployment's subclass wants the pages and the agent to see (see extension.ts), added
+   * to linkInfo(), cardInfo() and pairStatus(). `full`: it stopped adding messages (see afterBatch).
+   */
+  protected standing(): Record<string, unknown> {
+    return { full: this.meta('full') === '1' };
   }
 
-  private size() {
+  /** The stored size: messages, and bytes on disk. */
+  protected size() {
     return { messages: this.store.counts().messages, bytes: this.ctx.storage.sql.databaseSize ?? 0 };
   }
 
-  /** A history that is too big for this service: unlink the phone and delete what arrived. Runs after the session has ended. */
-  private async reject(total: number) {
-    this.setMeta('rejected', JSON.stringify({ messages: total, at: Date.now() }));
-    await this.logout();
-    // chat_stats and lid_senders go first, so deleting the messages doesn't run the stats triggers row by row
-    this.ctx.storage.sql.exec(`DROP TRIGGER IF EXISTS chat_stats_ad`);
-    for (const t of ['chat_stats', 'lid_senders', 'messages', 'chats', 'contacts', 'custom_names', 'alias']) this.ctx.storage.sql.exec(`DELETE FROM ${t}`);
-    initSchema(this.ctx.storage.sql); // puts the trigger back
-    this.keyed().store.reset();
-  }
+  /** Counts a subclass adds to the operator's /debug view. Never content. */
+  protected debugExtra(): Record<string, unknown> { return {}; }
+  /** Hooks for a deployment's subclass (see extension.ts). Here they do nothing. */
+  /** Before each pull or pairing session, with the store unlocked. */
+  protected beforeSession(_opts: { pairing: boolean }): void {}
+  /** After each batch of messages arrives. 'stop' ends the session and marks the number full, so pulls stop until roomToGrow(). */
+  protected afterBatch(): 'stop' | void {}
+  /** May a full number take messages again? */
+  protected roomToGrow(): boolean { return true; }
+  /** Why a full number isn't taking messages, for the agent. */
+  protected fullReason(): string { return 'This number has stopped adding new messages.'; }
 
   /** Pull anything new from WhatsApp. Safe to call concurrently; callers share one session. */
   async pull(): Promise<SessionResult> {
     if (!this.auth.isPaired()) throw new Error('not paired');
     if (this.meta('full') === '1') {
-      // an account that was full may have room now, if the operator raised the limit or messages were removed
-      if (verdict(this.size(), limitsOf(this.env), false)) {
-        throw new Error(`This account has reached the size limit for this service, so new messages aren't being added.${contactText(this.env.CONTACT_X)}`);
-      }
-      this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'full'`);
+      if (!this.roomToGrow()) throw new Error(this.fullReason());
+      this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'full'`); // room again
     }
     if (!this.session) {
       this.session = this.runSession({ pairing: false, maxMs: PULL_MAX_MS, idleMs: 4_000 })
@@ -485,7 +469,7 @@ export class WhatsAppStore extends DurableObject<Env> {
     const one = (q: string) => this.ctx.storage.sql.exec<{ n: number }>(q).toArray()[0].n;
     return {
       phase: this.phase, paired: this.isPaired(), unlocked: Boolean(this.unlocked), lastPull: Number(this.meta('last_pull') ?? 0),
-      messages: one(`SELECT COUNT(*) n FROM messages`), events: this.events,
+      messages: one(`SELECT COUNT(*) n FROM messages`), events: this.events, ...this.debugExtra(),
     };
   }
 
@@ -494,7 +478,7 @@ export class WhatsAppStore extends DurableObject<Env> {
   listChats(query: string | undefined, limit: number) { return this.store.listChats(query, limit); }
   resolveChat(ref: string) { return this.store.resolveChat(ref); }
   getMessages(o: Parameters<Store['getMessages']>[0]) { return this.store.getMessages(o); }
-  search(o: Parameters<Store['search']>[0]) { return this.store.search(o); }
+  search(o: Parameters<Store['search']>[0]): ReturnType<Store['search']> & Record<string, unknown> { return this.store.search(o); }
   counts() { return this.store.counts(); }
   unnamedChats(limit: number) { return this.store.unnamedChats(limit); }
   unanswered(o: Parameters<Store['unanswered']>[0]) { return this.store.unanswered(o); }
@@ -652,19 +636,15 @@ export class WhatsAppStore extends DurableObject<Env> {
         if (opts.pairing) console.log(JSON.stringify({ pairing: { step, s: Math.round((Date.now() - started) / 1000), code: Boolean(this.pairingCode), ...extra } }));
       };
       this.trail = trail;
-      const baseCount = this.store.counts().messages;
-      const limits = limitsOf(this.env);
+      this.beforeSession({ pairing: opts.pairing });
 
-      /** After each batch of messages: is the account too big? */
+      /** After each batch of messages: a subclass's say (see afterBatch). */
       const guard = async () => {
         if (done) return;
-        const total = baseCount + this.sessionAdded;
-        const v = verdict({ messages: total, bytes: this.ctx.storage.sql.databaseSize ?? 0 }, limits, opts.pairing);
-        if (!v) return;
-        this.note(`over the size limit (${total} messages): ${v}`);
-        await finish(v === 'reject' ? 'rejected' : 'full');
-        if (v === 'reject') await this.reject(total);
-        else this.setMeta('full', '1');
+        if (this.afterBatch() !== 'stop') return;
+        this.note(`stopped adding messages (${this.store.counts().messages} stored)`);
+        await finish('full');
+        this.setMeta('full', '1');
       };
 
       const finish = async (reason: string) => {

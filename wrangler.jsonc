@@ -15,8 +15,8 @@
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
 
   // One Durable Object holds the linked WhatsApp session and the message store (its SQLite).
-  // The registry counts accounts, so signups can be capped. Only many-user mode uses it.
-  "durable_objects": { "bindings": [{ "name": "WA", "class_name": "WhatsAppStore" }, { "name": "REGISTRY", "class_name": "Registry" }] },
+  // v2 made a Registry class that earlier versions used; it stays as an empty class so existing deploys still apply.
+  "durable_objects": { "bindings": [{ "name": "WA", "class_name": "WhatsAppStore" }] },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["WhatsAppStore"] },
     { "tag": "v2", "new_sqlite_classes": ["Registry"] }
@@ -32,25 +32,16 @@
   // There is no daily pull: messages are encrypted with a key that exists only while someone is signed in,
   // so syncing happens when an agent asks (see "Things to know" in the README).
 
-  // Sign-in. Pick one:
-  //   - Just you: `npx wrangler secret put OWNER_PASSWORD` (12+ characters). The first sign-in creates your account.
-  //   - Many people: leave OWNER_PASSWORD unset and set the var "OPEN_SIGNUP": "true". People sign in with Google
-  //     through a login service ("LOGIN_URL", default https://login.finereli.com) that also gives the server a
-  //     data key for them. The service's operator can derive those keys; see the README.
-  //   With neither, nobody can sign in.
+  // Sign-in: `npx wrangler secret put OWNER_PASSWORD` (12+ characters). The first sign-in creates your account.
+  // Without it, nobody can sign in.
   //
   // Optional: your own domain instead of workers.dev.
   //   "routes": [{ "pattern": "whatsapp.example.com", "custom_domain": true }],
   //
-  // Many-user mode only:
-  //   "SIGNUP_LIMIT": "100"          most accounts. Deleting an account frees its seat.
-  //   "MAX_MESSAGES": "250000"       most messages in one account (these are the defaults; "0" means no cap)
-  //   "MAX_DB_MB": "300"             most storage in one account
-  //   Email alerts for every 100th signup, when seats are nearly gone, and when they are. Needs Email Routing on your domain, with your
-  //   address verified there:
-  //     "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],
-  //     "vars": { "ALERT_TO": "you@example.com", "ALERT_FROM": "whatsapp-mcp@your-domain.com" }
-  //   Seat and waitlist counts go to the log once a day (needs "triggers": { "crons": ["17 3 * * *"] }).
+  // Optional: email alerts (the hourly check below uses them). Needs Email Routing on your domain, with your
+  // address verified there:
+  //   "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],
+  //   "vars": { "ALERT_TO": "you@example.com", "ALERT_FROM": "whatsapp-mcp@your-domain.com" }
   //
   // Optional: an hourly check that WhatsApp still lets this server in, with an email when it stops. Needs the email
   // settings above, and this exact schedule next to any others: "triggers": { "crons": ["17 * * * *"] }

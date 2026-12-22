@@ -6,13 +6,14 @@
  */
 import { connectText as kitConnectText, guideHtml, guides, installTabs, type ConnectApp } from './connect.js';
 import { esc, page } from './ui.js';
+import { ext } from './extension.js';
 
 export const connectApp = (origin: string): ConnectApp => ({
   name: 'WhatsApp',
   key: 'whatsapp',
   mcp: `${origin}/mcp`,
-  signIn: 'Sign in with Google, with the same Google account you used on this site.',
-  signInShort: 'sign in with Google',
+  // one person's copy signs in with its password; a deployment with its own sign-in says how (extension.ts)
+  ...(ext().connectSignIn ?? { signIn: 'Sign in with the password you set for this server.', signInShort: 'sign in with your server password' }),
 });
 
 /** The last step for every app: the only reliable sign that it worked. */
@@ -48,7 +49,7 @@ export function connectPage(origin: string): string {
   const all = guides(app);
   return page('Connect your assistant', `
 <h1>Connect your assistant</h1>
-<p>First, <a href="/setup">sign in and link WhatsApp</a>. Then add this address in your assistant and sign in with the same Google account:</p>
+<p>First, <a href="/setup">sign in and link WhatsApp</a>. Then add this address in your assistant and ${esc(app.signInShort ?? 'sign in')}:</p>
 <p><code>${esc(app.mcp)}</code></p>
 <ul class="apps">${all.map((g) => `<li><a href="#${esc(g.id)}">${esc(g.name)}</a></li>`).join('')}</ul>
 <p>${esc(VERIFY)}</p>

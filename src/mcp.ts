@@ -1,13 +1,12 @@
 /** The MCP surface: tools over the message store. Each read tops up from WhatsApp first if the store is stale. */
+import { ext, maxNumbers } from './extension.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { DAILY_REPORTS, feedbackRepo, fileIssue } from './feedback.js';
-import { notify } from './notify.js';
 import type { Env, McpProps } from './index.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
 import { LINK_MAX_BYTES } from './whatsapp-do.js';
-import { MAX_NUMBERS, isSingleUser, mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
+import { mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
 import { addNumber, removeNumber } from './numbers.js';
 import { toJid } from './phone.js';
 import { FAILURE_HINT } from './pull-outcome.js';
@@ -59,7 +58,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   const multi = numbers.length > 1;
   let firstCallSeen = false;
   const account = (main as { id?: { toString(): string } }).id?.toString() ?? '';
-  const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
+  const NUMBER_TOOLS_SKIP = new Set([...(ext().accountTools ?? []), 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
   const pickNumber = (v?: string | number) => {
     if (v === undefined || v === '') return 1;
     const s = String(v).trim().toLowerCase();
@@ -78,7 +77,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         `Photos, voice notes, videos, documents and stickers show as labels with a media id; get_media fetches the file` +
         `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ${NAME_HINT}` +
         (multi ? ` This user has ${numbers.length} WhatsApp numbers (${numbers.map((n) => n.label).join(', ')}). Pass \`number\` to any tool to pick one; without it, tools use ${numbers[0].label}. whatsapp_numbers lists them.` : '') +
-        (isSingleUser(env) ? '' : ` The user can link up to ${MAX_NUMBERS} WhatsApp numbers: whatsapp_numbers lists them, and add_whatsapp_number and link_whatsapp_number link another.`),
+        (maxNumbers() > 1 ? ` The user can link up to ${maxNumbers()} WhatsApp numbers: whatsapp_numbers lists them, and add_whatsapp_number and link_whatsapp_number link another.` : '') +
+        (ext().instructions ? ` ${ext().instructions!(env)}` : ''),
       maxToolInputElements: 10_000,
     },
   );
@@ -98,6 +98,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
           slot = s;
           wa = s === 1 ? main : await unlockedNumber(env, who, s);
         }
+        // an extension's moment before each call, e.g. to take a payment its webhook hasn't reported, before a pull could trim
+        await ext().beforeToolCall?.(env, userId).catch(() => {});
         const r = await handler(...args); ok = !r?.isError;
         if (ok && !firstCallSeen && !NUMBER_TOOLS_SKIP.has(name)) { // the first real use of a number, for stats; never in the way
           firstCallSeen = true;
@@ -118,14 +120,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     let notice = '';
     try {
       if (!(await wa.isPaired())) return slot === 1 ? `WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.\n\n` : `This number is not linked yet: link_whatsapp_number links it.\n\n`;
-      // once per account, and kept even if the refresh below fails. Asking the registry for an email happens only
-      // when a notice is due, so it's one call per account, not one per tool call.
-      const n = await wa.pendingNotice();
-      if (n) {
-        const emailed = n.skipIfEmail && (await env.REGISTRY.get(env.REGISTRY.idFromName('seats')).email(userId).catch(() => null));
-        await wa.markNotice();
-        if (!emailed) notice = `${n.text}\n\n`;
-      }
+      // a deployment's news for the top of a read (see extension.ts); never in the way of the read itself
+      const x = await ext().notice?.({ env, origin, userId, main, when, text, number: wa }).catch(() => '');
+      if (x) notice = `${x}\n\n`;
       const r = await wa.pullIfStale(STALE_MS, waitMs);
       stillDelivering = Boolean(r?.running);
       // broken encryption sessions lose messages silently, so say it on every read until a pull comes through clean
@@ -208,11 +205,15 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         if (!m.length) return text(note + `No chat matches "${chat}". ${NAME_HINT}`);
         chatJid = m[0].jid;
       }
-      const { hits } = await wa.search({ queries: qs, chat: chatJid, since: epoch(since), until: epoch(until), limit });
+      const r = (await wa.search({ queries: qs, chat: chatJid, since: epoch(since), until: epoch(until), limit })) as unknown as { hits: Rows[] } & Record<string, any>;
+      const { hits } = r;
       const lines = (rows: typeof hits[number]) => rows.map((r) => `[${when(r.ts)}] ${r.chat_name} | ${r.sender}: ${clip(r.body)}${mediaTag(r, r.chat)}`).join('\n');
       const none = `No matches. If you were looking for something a particular person said, they may be saved only as a number. ${NAME_HINT}`;
-      if (qs.length === 1) return text(note + (hits[0].length ? lines(hits[0]) : none));
-      return text(note + qs.map((q, i) => `## ${q} (${hits[i].length} match${hits[i].length === 1 ? '' : 'es'})\n${hits[i].length ? lines(hits[i]) : 'No matches.'}`).join('\n\n'));
+      // e.g. a deployment that keeps only the newest messages: older matches aren't missing by accident
+      const extra = ext().searchNote?.(r);
+      const trimmed = extra ? `\n\n${extra}` : '';
+      if (qs.length === 1) return text(note + (hits[0].length ? lines(hits[0]) : none) + trimmed);
+      return text(note + qs.map((q, i) => `## ${q} (${hits[i].length} match${hits[i].length === 1 ? '' : 'es'})\n${hits[i].length ? lines(hits[i]) : 'No matches.'}`).join('\n\n') + trimmed);
     },
   );
 
@@ -425,6 +426,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
   );
 
+  // a deployment's own tools (see extension.ts), e.g. buying a paid plan
+  ext().tools?.(server, { env, origin, userId, main, when, text });
+
   server.registerTool(
     'link_status',
     {
@@ -433,17 +437,16 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       annotations: { readOnlyHint: true },
     },
     async () => {
-      const i = await wa.linkInfo();
-      const dm = i.contact ? ` The operator is @${i.contact} on X.` : '';
-      if (i.rejected) {
-        return text(`Not linked. This history was larger than the service takes (${i.rejected.messages.toLocaleString()} messages; the limit is ${i.limits.messages ? `${i.limits.messages.toLocaleString()} messages` : `${i.limits.mb} MB`}), so it was not kept and the phone was unlinked. Nothing is stored.${dm}`);
-      }
+      const i = (await wa.linkInfo()) as Record<string, any>;
+      // a deployment's own sentences, e.g. its plan (see extension.ts)
+      const plan = ext().statusLine?.(i) ?? '';
       if (!i.paired) return text(`Not linked. The owner needs to scan a QR code at ${origin}/setup.${i.messages ? ` The ${i.messages} messages already stored are kept.` : ''}`);
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
       const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${FAILURE_HINT}` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
       const broken = i.undecryptable ? ` ${UNDECRYPTABLE(i.undecryptable.n)}` : '';
-      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed}${broken} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      const full = i.full ? ` ${i.fullReason ?? 'This number has stopped adding new messages.'}` : '';
+      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${plan ? ` ${plan}` : ''}${unnamed}${broken}${full} To link a different phone or fix a broken session, call relink.`);
     },
   );
 
@@ -487,7 +490,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   }
 
   // ---------- the person's numbers: the agent can do everything the page can ----------
-  if (!isSingleUser(env)) {
+  if (maxNumbers() > 1) {
     const stubFor = async (s: number) => (s === 1 ? main : await unlockedNumber(env, who, s));
     const digits = (v: string) => v.replace(/\D/g, '');
     // a label, a slot, or the phone number itself (people often think in numbers, not labels)
@@ -509,7 +512,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     server.registerTool(
       'whatsapp_numbers',
       {
-        description: `The WhatsApp numbers on this account (up to ${MAX_NUMBERS}): each one's label, phone number, whether it is linked, and how much is stored. ` +
+        description: `The WhatsApp numbers on this account (up to ${maxNumbers()}): each one's label, phone number, whether it is linked, and how much is stored. ` +
           (multi ? 'Pass a label as `number` to any other tool to use that number.' : 'Use add_whatsapp_number to add another.'),
         inputSchema: {},
         annotations: { readOnlyHint: true },
@@ -523,7 +526,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
             : 'not linked yet (link_whatsapp_number links it)';
           lines.push(`${n.label}${n.slot === 1 ? ' (default)' : ''} | ${state}`);
         }
-        if (numbers.length < MAX_NUMBERS) lines.push(`\nRoom for ${MAX_NUMBERS - numbers.length} more: add_whatsapp_number.`);
+        if (numbers.length < maxNumbers()) lines.push(`\nRoom for ${maxNumbers() - numbers.length} more: add_whatsapp_number.`);
         return text(lines.join('\n'));
       },
     );
@@ -531,7 +534,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     server.registerTool(
       'add_whatsapp_number',
       {
-        description: `Add another WhatsApp number to this account (up to ${MAX_NUMBERS}), under a label like "Work". It starts unlinked: then call link_whatsapp_number.`,
+        description: `Add another WhatsApp number to this account (up to ${maxNumbers()}), under a label like "Work". It starts unlinked: then call link_whatsapp_number.`,
         inputSchema: { label: z.string().min(1).max(40).describe('A short name for the number, like Work or Personal') },
       },
       async ({ label }) => {
@@ -617,34 +620,6 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       },
     );
   }
-
-  if (env.GITHUB_TOKEN) server.registerTool(
-    'send_feedback',
-    {
-      description:
-        `Report a bug in this WhatsApp service, or suggest something, to the person who runs it. Use it when something here fails or the user asks for a feature. ` +
-        `Check with the user first. The report becomes a PUBLIC GitHub issue in ${feedbackRepo(env)}, readable by anyone, so include only what is needed to ` +
-        `diagnose it: which tool you called, what you expected, what happened, the exact error text and roughly when. Never include message contents, ` +
-        `names, phone numbers, chat names or anything else personal. The operator can see which account sent it, so you don't need to identify the user. ` +
-        `Up to ${DAILY_REPORTS} reports a day.`,
-      inputSchema: {
-        kind: z.enum(['bug', 'idea']).describe('bug: something is broken. idea: a feature or change request.'),
-        title: z.string().min(5).max(100).describe('One line, like a good issue title'),
-        details: z.string().min(20).max(4000).describe('What happened, or what is wanted and why. Nothing personal.'),
-      },
-    },
-    async ({ kind, title, details }) => {
-      const registry = env.REGISTRY.get(env.REGISTRY.idFromName('seats'));
-      if ((await registry.reportsToday(userId)) >= DAILY_REPORTS) return { ...text(`This account has sent ${DAILY_REPORTS} reports today, the daily limit. Try again tomorrow.`), isError: true };
-      let issue: { number: number; url: string };
-      try { issue = await fileIssue(env, { kind, title, details, origin }); }
-      catch (e: any) { return { ...text(`Could not file the report (${e?.message}). Try again later.`), isError: true }; }
-      await registry.noteReport(userId, issue.number);
-      const email = await registry.email(userId).catch(() => null);
-      await notify(env, `whatsapp-mcp: ${kind} report #${issue.number}`, `${title}\n\n${issue.url}\n\nAccount: ${userId}${email ? ` (${email})` : ''}\nLog: ${origin}/debug?u=${userId}`);
-      return text(`Filed as issue #${issue.number}: ${issue.url}. The operator gets an email about it.`);
-    },
-  );
 
   return server;
 }

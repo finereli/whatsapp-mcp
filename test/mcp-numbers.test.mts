@@ -1,6 +1,9 @@
 // Drives the real MCP handler (src/mcp.ts) with fake per-number objects in place of the Durable Objects.
 import assert from 'node:assert/strict';
 const { handleMcp } = await import('../src/mcp.ts');
+const { setExtension } = await import('../src/extension.ts');
+// one person's own server has one number; a deployment's extension can allow more (see extension.ts)
+setExtension({ maxNumbers: 3 });
 console.log = ((log) => (...a: any[]) => { if (!(typeof a[0] === 'string' && a[0].startsWith('{"tool"'))) log(...a); })(console.log);
 
 type Num = { label: string; paired: boolean; phone: string | null; messages: number; code?: string };
@@ -26,11 +29,13 @@ function stub(name: string) {
     createAccount: async () => { calls.push(`createAccount ${name}`); return true; },
     timezone: async () => 'Europe/Lisbon',
     isPaired: async () => s().paired,
-    linkInfo: async () => ({ paired: s().paired, phone: s().phone, messages: s().messages, lastPull: Date.now() - 600_000 }),
+    linkInfo: async () => ({
+      paired: s().paired, phone: s().phone, messages: s().messages, lastPull: Date.now() - 600_000, chats: 3,
+      ...(name === 'u1' ? { plan: 'free', kept: 100 } : {}), // what a deployment's subclass might add (standing())
+    }),
     logout: async () => { calls.push(`logout ${name}`); s().paired = false; s().phone = null; },
     destroy: async () => { calls.push(`destroy ${name}`); delete state[name]; },
     requestPairingCode: async (phone: string) => { calls.push(`code ${name} ${phone}`); return 'ABCD-1234'; },
-    pendingNotice: async () => null, markNotice: async () => {},
     pullIfStale: async (_age: number, waitMs?: number) => { pullWaits.push(waitMs); return delivering ? { running: true, added: 40, reason: 'still_running', ms: 1, failed: false } : null; },
     undecryptable: async () => (name === 'u1' && broken ? { n: 42, at: 1 } : null),
     whatsNew: async () => ({ cursor: 17, total: 0, rest: [], chats: [] }),
@@ -39,8 +44,6 @@ function stub(name: string) {
 }
 const env: any = {
   WA: { idFromName: (n: string) => n, get: (id: string) => objects.get(id) ?? (objects.set(id, stub(id)), objects.get(id)) },
-  REGISTRY: { idFromName: (n: string) => n, get: () => ({ claim: async () => ({ ok: true, count: 7 }), release: async () => 6, email: async () => null }) },
-  SIGNUP_LIMIT: '1000',
 };
 const who = { userId: 'u1', dek: Buffer.alloc(32).toString('base64') };
 let id = 0;
@@ -103,5 +106,41 @@ assert.match(await call('list_chats', {}), /42 messages in the last sync could n
 broken = false;
 assert.doesNotMatch(await call('list_chats', {}), /could not be decrypted/);
 ok('reads warn about undecryptable messages until a clean sync');
+
+// ---------- a deployment's extension (see extension.ts): its tools and words reach the agent ----------
+assert.ok(!names.includes('upgrade'), 'the open-source server has no upgrade tool');
+const hookCalls: string[] = [];
+let news = 'Heads up: something the deployment wants said.';
+setExtension({
+  maxNumbers: 3,
+  accountTools: ['upgrade'],
+  beforeToolCall: async (_e, u) => { hookCalls.push(`before ${u}`); },
+  tools: (server, t) => server.registerTool('upgrade', { description: 'Buy the paid plan.', inputSchema: {} }, async () => t.text(`checkout for ${t.userId} from ${t.origin}`)),
+  instructions: () => 'Ask about the plan with upgrade.',
+  notice: async () => { const n = news; news = ''; return n; },
+  statusLine: (i) => (i.plan === 'free' ? `Free plan: keeps the newest ${i.kept} messages.` : ''),
+});
+const listed: any = await rpc('tools/list');
+const up = listed.tools.find((t: any) => t.name === 'upgrade');
+assert.ok(up && !('number' in (up.inputSchema.properties ?? {})), 'an extension tool for the whole account takes no number');
+assert.equal(await call('upgrade'), 'checkout for u1 from https://beta.test');
+assert.ok(hookCalls.includes('before u1'), 'the extension runs before each tool call');
+ok('an extension adds tools, account-wide where it says, and runs before each call');
+assert.match(await call('link_status'), /Stored: 9360 messages across 3 chats\. Free plan: keeps the newest 100 messages\./);
+assert.match(await call('list_chats', {}), /^Heads up: something the deployment wants said\.\n\n[\s\S]*a chat on u1/);
+assert.doesNotMatch(await call('list_chats', {}), /Heads up/);
+const init: any = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+assert.match(init.instructions, /Ask about the plan with upgrade\./);
+ok('its notice tops a read once, and its sentences reach link_status and the instructions');
+
+// ---------- one person's own server: one number, no number tools ----------
+setExtension({});
+list = [{ slot: 1, label: 'Main' }];
+const own: any = await rpc('tools/list');
+const ownNames = own.tools.map((t: any) => t.name);
+for (const t of ['whatsapp_numbers', 'add_whatsapp_number', 'remove_whatsapp_number', 'send_feedback']) assert.ok(!ownNames.includes(t), t);
+assert.ok(!('number' in own.tools.find((t: any) => t.name === 'list_chats').inputSchema.properties));
+assert.match(await call('link_status'), /^Linked\. [\s\S]*Stored: 9360 messages across 3 chats\. To link a different phone/);
+ok('without an extension: one number, no number tools, no plan talk');
 
 console.log('\nall passed');

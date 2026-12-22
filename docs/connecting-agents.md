@@ -9,8 +9,7 @@ The assistants move their menus around often. In December 2026, OpenAI replaced 
 1. Read each guide's `sources` in `src/connect.ts` as raw pages, not through a summarizing fetch, which can drop or reword the exact menu labels. `curl` with a browser user agent works for help.openai.com, developers.openai.com, support.claude.com and docs.grok.com. Strip the HTML and read the article text.
 2. For each guide, compare the steps, menu labels, plan limits and warnings with the docs. Search the web for recent reports too (the OpenAI developer forum, Reddit, blog posts about the app's MCP support), since the docs often lag behind the product.
 3. Fix whatever changed in pwa-kit's `kit/mcp/functions/connect.ts`, not in this repo's copy, set `checked` to today's date on every guide you checked (even when nothing changed), and bump the item with `scripts/kit.py bump mcp`. Then copy the file over `src/connect.ts` here and in the other apps that use it, and keep the README in step.
-4. Run `node scripts/agent-funnel.mjs --days 30` and append the output to `docs/agent-funnel-log.md` under today's date. Compare it with last month. If one kind of app's sign-in share dropped by a lot, find out why: it usually means the app changed how it connects.
-5. Run `npm run typecheck` and `npm test`, commit, and deploy (see CLAUDE.md for the deploy config).
+4. Run `npm run typecheck` and `npm test`, commit, and deploy.
 
 ## Writing the steps
 

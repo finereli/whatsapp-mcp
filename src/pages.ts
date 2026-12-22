@@ -1,66 +1,19 @@
 /** The pages a person sees while signing in and linking their phone. */
-import { esc, page, xLink } from './ui.js';
-import { PAIRS } from './pairs.js';
+import { esc, page } from './ui.js';
+import type { DashboardBox, Pair } from './extension.js';
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
 }
 
-export function consentPage(clientName: string, signInUrl: string, full = false, limit = 0) {
+/** `notice`: HTML a deployment puts above the button (see extension.ts), e.g. that signups are closed. Never user input. */
+export function consentPage(clientName: string, signInUrl: string, notice = '') {
   return page('Allow access', `
 <h1>Give ${esc(clientName)} read access?</h1>
 <p>It will be able to search and read your WhatsApp messages, and to save names for phone numbers. It can't send anything.</p>
-${full ? `<p class="notice">New signups are closed for now: ${limit ? `all ${limit.toLocaleString()} spots` : 'every spot'} are taken. If you already have an account, continue. If not, <a href="/#waitlist">join the waitlist</a> and I'll email you when a spot opens.</p>` : ''}
+${notice ? `<p class="notice">${notice}</p>` : ''}
 <a class="button" href="${esc(signInUrl)}">Continue</a>
 <p class="muted" style="margin-top:20px"><a href="/privacy">Privacy policy</a> and <a href="/tos">terms of service</a></p>`);
-}
-
-/** Why it's full, in the operator's words. Shared by the front page and the "full" page. */
-export const fullLine = (limit: number) =>
-  `I set this up for ${limit ? `${limit.toLocaleString()} people` : 'a limited number of people'} on my own Cloudflare account, and they're all here. I'm working on making room for more. Leave your email and I'll let you know when a spot opens.`;
-
-/** Scoped to .waitlist, because the front page has its own .field and .hint. */
-export const waitlistCss = `
-.waitlist { margin: 0 0 24px; }
-.waitlist .wl-hint { margin: 6px 0 0; }
-`;
-
-/** The waitlist form. `source` says where it was shown, so the operator can tell a landing visitor from a sign-in. */
-export function waitlistForm(source: string, email = '') {
-  return `<form method="post" action="/waitlist" class="waitlist">
-  <label for="wl-email">Your email</label>
-  <input id="wl-email" type="email" name="email" autocomplete="email" required maxlength="254" value="${esc(email)}">
-  <p class="muted wl-hint">I'll email you when a spot opens.</p>
-  <input type="hidden" name="source" value="${esc(source)}">
-  <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">
-  <button class="primary" type="submit">Join the waitlist</button>
-</form>`;
-}
-
-/** Shown to someone who tries to sign up after the cap. */
-export function fullPage(limit: number, contact?: string, email = '') {
-  return page('Full for now', `
-<h1>Full for now</h1>
-<p>${fullLine(limit)}</p>
-${waitlistForm('sign-in', email)}
-<p>${contact ? `Questions? I'm ${xLink(contact)} on X. ` : ''}You can also run your own copy, which has no limit. <a href="https://github.com/finereli/whatsapp-mcp">The setup guide</a> takes a few minutes.</p>
-<p class="muted"><a href="/">Back</a></p>`, { css: waitlistCss });
-}
-
-/** After joining the waitlist. */
-export function waitlistDonePage(added: boolean, contact?: string) {
-  return page('On the list', `
-<h1>${added ? "You're on the list" : "You're already on the list"}</h1>
-<p>I'll email you when a spot opens. ${contact ? `Questions? I'm ${xLink(contact)} on X.` : ''}</p>
-<p class="muted"><a href="/">Back</a></p>`);
-}
-
-/** A waitlist submission that isn't an email address. */
-export function waitlistErrorPage(contact?: string) {
-  return page('Check the email', `
-<h1>That doesn't look like an email address</h1>
-${waitlistForm('retry')}
-<p class="muted">${contact ? `Or message ${xLink(contact)} on X. ` : ''}<a href="/">Back</a></p>`, { css: waitlistCss });
 }
 
 const field = (id: string, label: string, input: string, hint = '') =>
@@ -71,7 +24,7 @@ const formCss = `
 .hint { margin: 6px 0 0; }
 `;
 
-/** The password page of a copy that has one person. Everyone else signs in with Google and never sees this. */
+/** The password page: the owner signs in with OWNER_PASSWORD. */
 export function loginPage(action: string, o: { error?: string }) {
   return page('Sign in', `
 <h1>Your password</h1>
@@ -161,13 +114,17 @@ const pairCss = `
 `;
 
 /** `req` is the base64 OAuth request to complete once linked, or null for the standalone /setup flow. */
-/** `email`: the address on file ('' for none), or undefined where the server keeps no emails (one person). */
-/** Pairs (pairs.ts) show only where the server keeps emails, which is the hosted copy. */
-export function pairPage(token: string, req: string | null, email?: string) {
-  const pairs = email === undefined ? [] : PAIRS.map(({ name, url, line, linked }) => ({ name, url, line, linked }));
+/**
+ * `extra` is what a deployment adds to the dashboard (extension.ts `dashboard`): the email on file ('' for none; left
+ * out, no email section), products to suggest, and a box of its own. One person on their own copy gets none of it.
+ */
+export function pairPage(token: string, req: string | null, extra: { email?: string; pairs?: Pair[]; box?: DashboardBox | null } = {}) {
+  const pairs = (extra.pairs ?? []).map(({ name, url, line, linked }) => ({ name, url, line, linked }));
+  // in a <script>: < escaped so nothing in a string can close the tag
+  const js = (v: unknown) => JSON.stringify(v ?? null).replace(/</g, '\\u003c');
   return page('WhatsApp MCP', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
-    script: `var T = ${JSON.stringify(token)}, REQ = ${JSON.stringify(req)}, EMAIL = ${JSON.stringify(email ?? null)}, PAIRS = ${JSON.stringify(pairs)};\n${PAIR_JS}`,
+    script: `var T = ${js(token)}, REQ = ${js(req)}, EMAIL = ${js(extra.email)}, PAIRS = ${js(pairs)}, BOX = ${js(extra.box)};\n${PAIR_JS}`,
   });
 }
 
@@ -258,17 +215,6 @@ function importScreen(s) {
   el('count').textContent = s.messages ? fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats' + (typeof s.progress === 'number' ? ' (' + s.progress + '%)' : '') : 'Waiting for WhatsApp to send your history...';
 }
 
-function rejectedScreen(s) {
-  var lim = s.limits.messages ? fmt(s.limits.messages) + ' messages' : s.limits.mb + ' MB';
-  var dm = s.contact ? ' Message <a href="https://x.com/' + s.contact + '" rel="noopener">@' + s.contact + '</a> on X and we can talk about it.' : '';
-  if (!screen('rejected',
-    '<h1>Your history is too big for this service</h1>' +
-    '<p>WhatsApp sent more than this service takes (' + lim + '). Nothing was kept: what arrived has been deleted and your phone is unlinked.</p>' +
-    '<p>You can run your own copy, which has no limit: <a href="https://github.com/finereli/whatsapp-mcp">the setup guide</a> takes a few minutes.' + dm + '</p>' +
-    '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my account</button><a href="/signout">Sign out</a></div></div>')) return;
-  wireErase();
-}
-
 // someone who never finishes linking can still leave without asking anyone
 var BACK = '<div class="quiet"><a href="/">Back to your numbers</a></div>';
 var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
@@ -278,7 +224,7 @@ function wireErase() {
   el('erase').onclick = function () {
     el('relinkRow').innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button>';
     el('no').onclick = function () { view = ''; };
-    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Deleting...'; post('/pair/delete').then(function () { location.href = '/signout'; }); };
+    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Deleting...'; var b = this; post('/pair/delete').then(function (r) { return r.json(); }).then(function (j) { if (j.error) { b.disabled = false; b.textContent = 'Delete everything'; el('relinkRow').insertAdjacentHTML('beforeend', '<p class="err"></p>'); el('relinkRow').lastChild.textContent = j.error; } else location.href = '/signout'; }); };
   };
 }
 
@@ -298,8 +244,7 @@ function finish() {
 
 function tick() {
   get('/pair/status').then(function (s) {
-    if (s.rejected) rejectedScreen(s);
-    else if (s.paired && s.running && REQ) importScreen(s);
+    if (s.paired && s.running && REQ) importScreen(s);
     else if (s.paired) return doneScreen();
     else {
       if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
@@ -355,6 +300,8 @@ function dashboard(r) {
   var cards = h('div', { cls: 'cards' });
   r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
   app.appendChild(cards);
+  var box = boxSection(BOX);
+  if (box) app.appendChild(box);
   if (r.max > 1 && r.numbers.length < r.max) app.appendChild(addButton());
   if (r.max > 1) app.appendChild(h('p', { cls: 'muted hint', text: 'Your agent can do all of this too. Ask it to add, link, rename or remove a number.' }));
   app.appendChild(agentsSection());
@@ -367,6 +314,30 @@ function dashboard(r) {
   var importing = r.numbers.some(function (n) { return n.running; });
   refreshTimer = setTimeout(loadDashboard, importing ? 3000 : 30000);
 }
+// a deployment's own box (extension.ts), e.g. its plan: a title, a line, and maybe a button that POSTs and follows { url }
+function boxSection(x) {
+  if (!x) return null;
+  var sec = h('section', { cls: 'section', id: 'extbox' });
+  sec.appendChild(h('h2', { text: x.title }));
+  sec.appendChild(h('p', { cls: 'muted', text: x.text }));
+  if (!x.button) return sec;
+  var err = h('p', { cls: 'err' });
+  var b = h('button', { type: 'button', cls: x.button.primary ? 'primary' : '', text: x.button.label });
+  b.onclick = function () {
+    b.disabled = true;
+    post(x.button.post).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.url) location.href = j.url; else { b.disabled = false; err.textContent = j.error || 'That didn\u2019t work. Try again.'; }
+    }).catch(function () { b.disabled = false; err.textContent = 'That didn\u2019t work. Try again.'; });
+  };
+  sec.appendChild(b); sec.appendChild(err);
+  return sec;
+}
+
+// lines a deployment adds about a number (its standing(): notes, and a meter from 0 to 100)
+function notes(n, body) {
+  (n.notes || []).forEach(function (t) { body.appendChild(h('p', { cls: 'muted', text: t })); });
+}
+
 function loadDashboard() { return get('/pair/numbers').then(dashboard); }
 function hold() { busy = true; clearTimeout(refreshTimer); }
 function release() { busy = false; loadDashboard(); }
@@ -374,8 +345,7 @@ function release() { busy = false; loadDashboard(); }
 function card(n) {
   var body = h('div', { cls: 'card-body' });
   var pill, extra = [];
-  if (n.rejected) pill = ['Too big', 'warn'];
-  else if (n.paired && n.running) pill = ['Importing', 'busy'];
+  if (n.paired && n.running) pill = ['Importing', 'busy'];
   else if (n.paired && n.full) pill = ['Full', 'warn'];
   else if (n.paired) pill = ['Linked', 'ok'];
   else pill = ['Not linked', 'warn'];
@@ -417,17 +387,14 @@ function card(n) {
       h('div', {}, [h('span', { cls: 'k', text: 'Last sync' }), h('span', { cls: 'v', text: ago(n.lastPull) })]),
       h('div', {}, [h('span', { cls: 'k', text: 'Messages' }), h('span', { cls: 'v', text: fmt(n.messages || 0) })]),
     ]));
-    if (n.limits && n.limits.messages) {
-      var used = Math.min(100, Math.round(100 * (n.messages || 0) / n.limits.messages));
-      body.appendChild(h('div', { cls: 'meter' }, [h('i', { style: 'width:' + Math.max(1, used) + '%' })]));
-      body.appendChild(h('p', { cls: 'muted', text: n.full ? 'This number reached the size limit, so new messages are no longer added.' : used + '% of the ' + fmt(n.limits.messages) + '-message limit' }));
-    }
+    if (typeof n.meter === 'number') body.appendChild(h('div', { cls: 'meter' }, [h('i', { style: 'width:' + Math.max(1, Math.min(100, n.meter)) + '%' })]));
+    notes(n, body);
+    if (n.full) body.appendChild(h('p', { cls: 'muted', text: n.fullReason || 'This number has stopped adding new messages.' }));
     act('Rename', rename);
     act('Unlink', function () { confirmIn('Unlink this phone? Its messages stay here.', 'Unlink', function () { return post('/pair/relink' + (n.slot > 1 ? '?n=' + n.slot : '')); }); }, 'danger');
   } else {
-    body.appendChild(h('p', { cls: 'muted', text: n.rejected
-      ? 'WhatsApp sent more history than this service takes, so nothing was kept and the phone was unlinked.'
-      : 'Link it with a QR code, or with a code you type into WhatsApp on that phone.' }));
+    notes(n, body);
+    body.appendChild(h('p', { cls: 'muted', text: 'Link it with a QR code, or with a code you type into WhatsApp on that phone.' }));
     var q = '/?n=' + n.slot + '&link=';
     body.appendChild(h('div', { cls: 'linkbtns' }, [h('a', { cls: 'button', href: q + 'qr', text: 'Scan QR code' }), h('a', { cls: 'button ghost', href: q + 'code', text: 'Use a code' })]));
     act('Rename', rename);
@@ -459,6 +426,9 @@ function addButton() {
   return b;
 }
 
+// The page rebuilds every few seconds while a number imports. The agents list keeps what it last showed and asks the
+// server again only every 30 seconds (or right after a disconnect), so it doesn't flash "Loading..." each time.
+var agentsSeen = null, agentsAt = 0, howOpen = false;
 function agentsSection() {
   var sec = h('section', { cls: 'section', 'aria-labelledby': 'agentsh' }, [h('h2', { id: 'agentsh', text: 'Agents' })]);
   var list = h('div', { cls: 'list' }, [h('p', { cls: 'muted', text: 'Loading...' })]);
@@ -471,8 +441,12 @@ function agentsSection() {
     h('div', { cls: 'cmd' }, [h('code', { text: cmd }), copyButton('Copy', cmd)]),
     h('p', {}, [h('a', { href: '/connect', text: 'Steps for ChatGPT, Claude, Codex, Grok and others' })]),
   ]);
+  how.open = howOpen; how.ontoggle = function () { howOpen = how.open; };
   sec.appendChild(list); sec.appendChild(how);
-  get('/pair/agents').then(function (r) {
+  if (agentsSeen) fill(agentsSeen);
+  if (!agentsSeen || Date.now() - agentsAt > 30000) get('/pair/agents').then(function (r) { agentsSeen = r; agentsAt = Date.now(); fill(r); }).catch(function () { if (!agentsSeen) list.textContent = ''; });
+  return sec;
+  function fill(r) {
     list.textContent = '';
     if (!r.agents || !r.agents.length) {
       list.appendChild(h('p', { cls: 'muted', text: 'No agent is connected yet.' }));
@@ -490,14 +464,13 @@ function agentsSection() {
       d.onclick = function () {
         hold();
         d.replaceWith(h('span', { cls: 'ask' }, [
-          h('button', { type: 'button', cls: 'text danger', text: 'Disconnect', on: function () { this.disabled = true; post('/pair/agents/disconnect', { id: a.id }).then(release); } }),
+          h('button', { type: 'button', cls: 'text danger', text: 'Disconnect', on: function () { this.disabled = true; post('/pair/agents/disconnect', { id: a.id }).then(function () { agentsSeen = null; release(); }); } }),
           h('button', { type: 'button', cls: 'text', text: 'Cancel', on: release })]));
       };
       row.appendChild(d); box.appendChild(row);
     });
     list.appendChild(box);
-  }).catch(function () { list.textContent = ''; });
-  return sec;
+  }
 }
 
 function showPairs() {

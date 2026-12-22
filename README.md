@@ -27,7 +27,7 @@ It works with your personal WhatsApp, not only Business numbers, and from your a
 
 It's free for personal use, with a size limit per account. Later, I plan to charge businesses. To unlink WhatsApp and erase everything, press one button on your dashboard.
 
-Your messages are encrypted at rest with a key that comes from your sign-in. I run the login service, so in principle I could derive that key; "What it guarantees" below says exactly what that means. If you'd rather not trust me, [run your own copy](#run-your-own-copy) on Cloudflare or with Docker, with a key from a password only you know. Anyone can also run it as a service for other people: see "Running it for other people".
+Your messages are encrypted at rest with a key that comes from your sign-in. I run the login service, so in principle I could derive that key; "What it guarantees" below says exactly what that means. If you'd rather not trust me, [run your own copy](#run-your-own-copy) on Cloudflare or with Docker, with a key from a password only you know.
 
 ## What you can ask
 
@@ -51,7 +51,7 @@ Your messages live in a SQLite database inside a Durable Object in Cloudflare, o
 
 **Your messages are encrypted at rest. Whether the operator can read them depends on how it is run.**
 - **Your own copy** (`OWNER_PASSWORD`): the key comes from your password. There is no master key and no recovery key. Not Cloudflare, and not someone who copies the database, can read your stored messages without it.
-- **A hosted service** (`OPEN_SIGNUP`): people sign in with Google through a login service (login.finereli.com) that hands the server a key for them, the same key every time. A leaked database, a stolen backup or a peek inside the hosting account shows noise. The login service's operator can derive that key, so the encryption is not a lock against them. They say so, the code is open source, and running your own copy removes the question.
+- **The hosted copy** (whatsapp.finereli.com): people sign in with Google through a login service (login.finereli.com) that hands the server a key for them, the same key every time. A leaked database, a stolen backup or a peek inside the hosting account shows noise. The login service's operator can derive that key, so the encryption is not a lock against them. They say so, and running your own copy removes the question.
 - Each account has a random data key. It encrypts everything you own: message text, chat and contact names, the names your agent saves, and WhatsApp's session keys.
 - The data key is stored only in a form locked by that password or login key (PBKDF2-SHA256, 600,000 rounds for a password, run as six chained passes of 100,000 because Cloudflare caps each call there, then AES-256-GCM). Someone who copies the database can't read your stored messages without it.
 - Phone numbers and chat ids are replaced by keyed hashes in the database, so it can still sort and group without knowing who anyone is. Timestamps, message types and which side sent each message are left readable, and so is roughly how long each message is. Someone with the database could see how many chats you have, how active they are and when, but not who they were with or what they said.
@@ -154,43 +154,6 @@ The first version stored messages in plain text. The first sign-in after you dep
 
 **Relinking.** If your phone says the device was removed, or you want to start over, ask your agent to run `relink`, or open `/setup` and choose "Unlink and scan again". You scan a new QR code. Stored messages are kept.
 
-## Running it for other people
-
-The same code runs as a service for many people. Leave `OWNER_PASSWORD` unset and set `OPEN_SIGNUP=true`. With neither set, nobody can sign in, so a deployment that forgot to choose can't become a free service for strangers. People sign in with Google through a login service (login.finereli.com by default; point `LOGIN_URL` at your own). The service says who they are and gives the server a data key for them, derived from a secret only the service holds, so there is no password to type or lose. The server keeps an anonymous id made from their Google account id, and their email, apart from their messages, so the operator can write to them about the service (deleted with the account; listed at `/debug?u=emails`). Each person gets their own Durable Object, their own key, and no way to see anyone else's data. The honest limit: whoever runs the login service can derive every key, so say so to your users, and know that this protects against leaks, not against you.
-
-The login service has to list your origin in its `ALLOWED_ORIGINS`, and it must return a key from `/exchange` when asked (`{code, key: true}`). Writing your own is small: the key is `HKDF-SHA256(secret, salt = your origin, info = the person's Google id)`, returned only to a server (never a browser), and the secret must never change.
-
-```sh
-# in wrangler.jsonc vars: "OPEN_SIGNUP": "true", "SIGNUP_LIMIT": "100", and "LOGIN_URL" if not finereli's
-```
-
-Set `OPERATOR_NAME` so the privacy policy and terms say who runs it. Those pages describe what this code does, and their wording is not legal advice: have someone qualified read them before you offer this to the public.
-
-### Caps, and getting told when you hit them
-
-A service for strangers needs limits, so there are three, all optional variables:
-
-- `SIGNUP_LIMIT`: the most accounts. When it's reached, signup shows a "full for now" page with your contact. Deleting an account gives its seat back.
-- `MAX_MESSAGES` and `MAX_DB_MB`: the most one account can hold. They default to 250,000 messages and 300 MB in many-user mode, and `0` turns one off. A history that's too big when first linked is turned away: the phone is unlinked, everything received is deleted, and the person is told why and where to reach you. An account that grows past the cap later keeps what it has and stops adding new messages.
-- `CONTACT_X`: your X handle, shown on those pages, in the terms and privacy policy, and in what an agent says when an account is full or turned away.
-
-To hear when seats run out, turn on [Email Routing](https://developers.cloudflare.com/email-routing/) for your domain, verify your address there, and add a `send_email` binding named `ALERT_EMAIL` with that address as `destination_address`, plus the vars `ALERT_TO` (the same address) and `ALERT_FROM` (any address on your domain). You get an email at every hundredth signup, at 80 percent of `SIGNUP_LIMIT`, and when it's full. Messages contain counts and nothing about anyone.
-
-When every seat is taken, the front page says so and offers a waitlist instead of a signup. The list is at `/debug?u=waitlist` (needs the PIN); `POST /debug?u=waitlist&remove=<email>` takes someone off it. With a daily cron trigger, the seat and waitlist counts are written to the log once a day.
-
-What it costs, from Cloudflare's published prices (estimates, not measured on a real fleet):
-
-| Item | Price | Per person, per month |
-| --- | --- | --- |
-| Workers Paid plan | $5 flat per account, shared by everyone | close to nothing once there are a few people |
-| Stored data | $0.20 per GB, 5 GB included | a heavy history is 100 to 300 MB: 2 to 6 cents |
-| Compute and Durable Object time | included allowances are large | under a cent |
-| First import | a few minutes of CPU, once | under a cent |
-
-With the default caps, 100 people is about $10 a month at the absolute worst (everyone at the storage cap, which won't happen), and more likely $5 to $7. Cloudflare isn't the cost that matters. Support time is, and so is the risk below.
-
-The risk to weigh: every linked device connects from Cloudflare's datacenter addresses, and WhatsApp may flag that more readily than a phone's. If it restricts accounts, the people who signed up are the ones who lose. Say so plainly to anyone you invite. The terms of service and privacy policy already do.
-
 ## What your agent can do
 
 | Tool | What it does |
@@ -239,14 +202,14 @@ MCP client ──OAuth──> Worker (src/index.ts)
                               WhatsApp servers
 ```
 
-One Durable Object per person holds everything. Its SQLite is both the Baileys auth store and the message store. The object is named `owner` in single-user mode and by a hash of the Google account id otherwise, so finding someone's object needs no directory. The Worker is stateless apart from a KV namespace: the OAuth provider's tokens, short-lived "pending sign-in" records, and browser sessions.
+One Durable Object per person holds everything. Its SQLite is both the Baileys auth store and the message store. The object is named `owner`. A deployment that signs in many people (see "Adapting it") names each one's object by a hash of their id, so finding it needs no directory. The Worker is stateless apart from a KV namespace: the OAuth provider's tokens, short-lived "pending sign-in" records, and browser sessions.
 
 ## How the key travels
 
 `vault.ts` is the only code that touches keys. Read it first.
 
 1. **Signup or first sign-in.** `createAccount` makes a random 32-byte data key (DEK), stretches the password (or, for a login-service key, which is already random, not at all: `KEY_STRETCH`) with PBKDF2 into a key-encryption key and an auth key, wraps the DEK under the first and stores a hash of the second as a verifier. The account record (salt, rounds, verifier, wrapped DEK) goes in the person's Durable Object. It's useless without the password.
-2. **Sign-in.** `openAccount` checks the verifier and unwraps the DEK. Wrong passwords are throttled in the object (`noteLogin`): five in a row, then longer and longer waits. A missing account spends the same time as a wrong password. With the login service there is no password: `signInWithLogin` redeems the one-time code at the service, which returns the person's id and key, and opens or creates the account.
+2. **Sign-in.** `openAccount` checks the verifier and unwraps the DEK. Wrong passwords are throttled in the object (`noteLogin`): five in a row, then longer and longer waits. A missing account spends the same time as a wrong password.
 3. **Carrying it.** The DEK goes into the OAuth grant's `props`, which `workers-oauth-provider` encrypts under a key wrapped by each access and refresh token. The browser gets a session: a random token filed in KV with the DEK sealed under a key derived from the token, so KV alone can't open it. The dashboard uses a second 30 minute token minted from the cookie.
 4. **Using it.** Every Worker to Durable Object call starts with `unlockedStub()`, which calls `unlock(dek)`. The object builds a `Vault`, checks it against a sealed canary in `meta` so a wrong key is refused, and keeps the key in memory only. It's gone when the object is evicted. Nothing writes it to disk or to logs.
 5. **Sealing.** `Vault.seal` is AES-256-GCM with a random nonce and an `aad` label naming what the blob is, so one kind can't be passed off as another. `Vault.pid` is an HMAC that turns a jid into an opaque, stable id.
@@ -257,11 +220,12 @@ Don't log a key, put one in a URL, or store one anywhere that outlives a session
 
 | File | Job |
 | --- | --- |
-| `src/index.ts` | Routes. OAuth provider wiring, sign-in, pairing endpoints, deleting an account, `/debug`. |
+| `src/index.ts` | Routes. OAuth provider wiring, sign-in, pairing endpoints, `/debug`. |
+| `src/account.ts` | Finishing a sign-in (into an agent's grant or the dashboard), and deleting an account. |
+| `src/extension.ts` | The hooks a deployment can plug its own code into. See "Adapting it". |
 | `src/vault.ts` | Keys: password to account record, sealing and opening, pseudonymous ids, tokens that carry a key. |
-| `src/auth.ts` | Accounts and sessions. Single-user mode or many-user mode, password sign-in and the login service, the KV-backed sessions that carry the key. |
-| `src/limits.ts` | The mode (one person, many, not set up) and the per-account size caps: what is over, and whether to turn an account away or stop adding to it. |
-| `src/registry.ts` | The seat counter behind `SIGNUP_LIMIT`, and the waitlist. |
+| `src/auth.ts` | The account and sessions: password sign-in, and the KV-backed sessions that carry the key. |
+| `src/registry.ts` | An empty class. Earlier versions counted accounts with it, and existing deploys still list it in their migrations. |
 | `src/notify.ts` | Emails the operator through the `ALERT_EMAIL` binding. |
 | `src/brand.ts` | The logo as the Worker serves it: the SVG, the PNG icons and the social card, embedded so a deployment needs no static hosting. |
 | `src/phone.ts` | Phone numbers in any format to WhatsApp jids. |
@@ -301,7 +265,7 @@ All in the Durable Object's SQLite (`store.ts`). "Sealed" means a `Vault.seal` b
 - `alias(cid, data)`. WhatsApp is moving to anonymous `@lid` identifiers. This maps them to phone-number JIDs, and `addAlias` folds existing rows into the phone-number form so one person is one chat.
 - `auth(k, data)`. Baileys credentials and signal keys, with the key name hashed too, since `session-<number>.0` names a contact.
 - `meta(k, v)`, in the clear: `last_pull`, `paired`, `tz`, login throttling, a sealed canary, `schema`, `search_index`. `account(k, v)` holds the account record.
-- `chat_stats(chat, n, last)`: each chat's message count and newest timestamp, kept by triggers on `messages`, so counting never scans. Any new write to `messages` gets this for free; don't use `INSERT OR REPLACE` on it, because a replace removes the old row without running delete triggers.
+- `chat_stats(chat, n, last)`: each chat's message count and newest timestamp, kept by triggers on `messages`, so counting never scans. Any new write to `messages` gets this for free; don't use `INSERT OR REPLACE` on it, because a replace removes the old row without running delete triggers. The one exception is `trimTo`, which drops the delete trigger inside its transaction, deletes a chat's old messages in one statement, fixes `chat_stats` once per chat, and puts the trigger back.
 - `lid_senders(sender)`: senders stored under an unmapped `@lid`. `addAlias` only rewrites messages for lids in here.
 - `search_blocks(blk, chat, start, last, n, bloom)`: the search filters. See below.
 
@@ -355,20 +319,15 @@ These all cost real time to find. Read them before touching the Baileys parts.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `OWNER_PASSWORD` | secret | Single-user mode: set it and the server is for one person. 12+ characters. The first sign-in creates the account. Leave it unset for many-user mode. |
-| `OPEN_SIGNUP` | var, optional | `"true"` turns on many-user mode: Google sign-in through the login service. |
-| `LOGIN_URL` | var, optional | The login service. Defaults to `https://login.finereli.com`. |
-| `SIGNUP_LIMIT` | var, optional | Most accounts in many-user mode. Unset or `0`: no cap. |
-| `MAX_MESSAGES`, `MAX_DB_MB` | var, optional | Most messages and storage in one account. Defaults in many-user mode: 250000 and 300. `0` means no cap. |
-| `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | send_email binding and vars, optional | Where to email the operator at every hundredth signup and when seats run low and run out. |
+| `OWNER_PASSWORD` | secret | Your password, 12+ characters. The first sign-in creates the account. Without it, nobody can sign in. |
+| `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | send_email binding and vars, optional | Where the hourly check emails you when WhatsApp stops letting the server in. |
 | `CONTACT_X` | var, optional | Your X handle, shown where people are told to get in touch. |
 | `OPERATOR_NAME` | var, optional | Shown on the privacy page and terms as who runs this server. |
-| `TIMEZONE` | var, optional | IANA zone for timestamps in single-user mode. Otherwise each account uses the zone of the browser it signed up from. |
+| `TIMEZONE` | var, optional | IANA zone for timestamps. Otherwise it's the zone of the browser you first signed in from. |
 | `DEFAULT_COUNTRY_CODE` | var, optional | Country code (digits, no plus), used when your agent saves a number written without one, e.g. `972`. |
 | `PIN` | secret, optional | 32+ random characters. Enables the `/debug` routes via an `x-pin` header (or `x-debug-token`, for a proxy that injects credentials). Leave it unset to leave them off. |
 | `OAUTH_KV` | binding | Token store for the OAuth provider and pending sign-ins. |
 | `WA` | binding | The per-person Durable Object. |
-| `REGISTRY` | binding | One Durable Object that counts accounts, so `SIGNUP_LIMIT` is a real cap. |
 
 Keep a deployment's own values (domain, KV id) in `wrangler.local.jsonc`, which is gitignored, and `npm run deploy` uses it when it exists (`wrangler.jsonc` otherwise). `wrangler.jsonc` is the template other people start from.
 
@@ -377,7 +336,8 @@ Lost that file, or deploying from a new machine? `CLOUDFLARE_API_TOKEN=... node 
 ## Adapting it
 
 - **Add a tool.** Register it in `mcp.ts` and put the SQL in `store.ts`. Read tools should call `fresh()` first. Keep tools read-only unless you mean otherwise. If a failure leaves an agent stuck, say in the tool result what to try next, the way `NAME_HINT` does for missing names.
-- **Change who can sign in.** `signIn` and `signInWithLogin` in `auth.ts` are the only places that turn a login into an identity. Anything you add has to produce the data key, so it has to start from a secret: a password only the person knows, or a key a service derives for them (which the service's operator can derive too).
+- **Change who can sign in.** `signIn` in `auth.ts` is the only place that turns a login into an identity. Anything you add has to produce the data key, so it has to start from a secret: a password only the person knows, or a key a service derives for them (which the service's operator can derive too).
+- **Build on it without forking.** `extension.ts` lists the hooks: routes of your own, a sign-in of your own (then call `proceed` in `account.ts`), more than one number per account, extra MCP tools, a line at the top of reads, sentences in `link_status`, a box on the dashboard, and steps around adding numbers and deleting accounts. Your own Worker entry imports this repository (a git submodule works), calls `setExtension()` once, and re-exports the default handler and the Durable Object classes. It can subclass `WhatsAppStore` and override its protected hooks to keep state of its own on each number.
 - **Offer an opt-in background sync.** Today nothing can decrypt when nobody is signed in, so there is no scheduled pull. A "keep syncing" setting could store the data key wrapped by a server secret. That is a weaker mode and should be labeled as one. Don't make it the default.
 - **Add a way to change the password.** `rewrap` in `vault.ts` does the cryptography, and `replaceAccount` in the Durable Object stores the result. Nothing calls them yet.
 - **Other ways to fill in names.** Anything that can produce `{ jid, name }` rows can call `store.setCustomNames`. A CSV upload, a CardDAV pull or a scheduled job would all work. The agent route exists so the server needs no credentials for any of them.
@@ -385,7 +345,7 @@ Lost that file, or deploying from a new machine? `CLOUDFLARE_API_TOKEN=... node 
 
 ## Debugging
 
-With `PIN` set, `/debug` returns JSON and needs the header `x-pin: <PIN>`. Add `?u=<user id>` for a many-user deployment (the id is the hash the object is named by; single-user mode needs nothing). It shows session phase, whether a phone is linked, whether the object currently has a key, the message count, and the last events from the session (connection changes, history chunk sizes, errors). It shows no message content, because the operator has no key, and that is on purpose. There are no routes to read chats, run SQL or pull: they would need a key. `POST /debug?u=canary` runs the hourly check right away, and `&email=1` sends a test alert too.
+With `PIN` set, `/debug` returns JSON and needs the header `x-pin: <PIN>`. It shows session phase, whether a phone is linked, whether the object currently has a key, the message count, and the last events from the session (connection changes, history chunk sizes, errors). It shows no message content, because the operator has no key, and that is on purpose. There are no routes to read chats, run SQL or pull: they would need a key. `POST /debug?u=canary` runs the hourly check right away, and `&email=1` sends a test alert too.
 
 Local development: `npm run dev` with a `.dev.vars` containing `OWNER_PASSWORD=...` (12+ characters). It runs a local Durable Object with its own empty storage, so you can exercise the sign-in flow and see a real QR code, but linking a phone from local dev makes a second linked device.
 
@@ -404,9 +364,7 @@ To test the pairing UI states without a phone, serve the page with a mocked `/pa
 - Chats with no name in WhatsApp and none saved show as phone numbers. Nothing refreshes names by itself: they only get saved when an agent (or you) does it.
 - If WhatsApp has logged the device out, nothing tells you. `link_status` shows it the next time your agent asks.
 - Nothing changes a password yet (see "Adapting it").
-- Signup is capped by `SIGNUP_LIMIT` and nothing else. Google proves the email, so there is no verification of our own.
-- The login service holds a master secret. Lose it and every hosted account is unreadable; leak it together with the database and every account is readable.
-- Wrong-password lockouts apply to the password mode only, per account, so someone who knows the owner's setup could lock the owner out of signing in for up to an hour. Agents that are already connected keep working.
+- Wrong-password lockouts are per account, so someone who knows the owner's setup could lock the owner out of signing in for up to an hour. Agents that are already connected keep working.
 - Search is fast for rare words and slower for common ones, which match in most blocks anyway. A one-letter prefix search (`a*`) reads nearly everything.
 - Edits and deletes are applied when they arrive as protocol messages. That path hasn't been tested against real ones.
 - It's only been exercised against one real account.

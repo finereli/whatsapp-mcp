@@ -89,6 +89,11 @@ function trimWrites(sql: SqlStorage, tx: Tx) {
  * which number a lid is, only these need rewriting; for everyone else there is nothing to look for.
  * It may hold ids that aren't lids (the first fill can't tell them apart); that only costs a lookup.
  */
+const CHAT_STATS_AD = `CREATE TRIGGER IF NOT EXISTS chat_stats_ad AFTER DELETE ON messages BEGIN
+      UPDATE chat_stats SET n = n - 1, last = COALESCE((SELECT MAX(ts) FROM messages WHERE chat = old.chat), 0) WHERE chat = old.chat;
+      DELETE FROM chat_stats WHERE chat = old.chat AND n <= 0;
+    END;`;
+
 function createDerived(sql: SqlStorage) {
   const fresh = !tableExists(sql, 'chat_stats');
   sql.exec(`
@@ -100,10 +105,7 @@ function createDerived(sql: SqlStorage) {
       INSERT INTO chat_stats (chat, n, last) VALUES (new.chat, 1, new.ts)
         ON CONFLICT (chat) DO UPDATE SET n = n + 1, last = MAX(last, excluded.last);
     END;
-    CREATE TRIGGER IF NOT EXISTS chat_stats_ad AFTER DELETE ON messages BEGIN
-      UPDATE chat_stats SET n = n - 1, last = COALESCE((SELECT MAX(ts) FROM messages WHERE chat = old.chat), 0) WHERE chat = old.chat;
-      DELETE FROM chat_stats WHERE chat = old.chat AND n <= 0;
-    END;
+    ${CHAT_STATS_AD}
     CREATE TRIGGER IF NOT EXISTS chat_stats_au AFTER UPDATE OF chat, ts ON messages
       WHEN old.chat IS NOT new.chat OR old.ts IS NOT new.ts BEGIN
       UPDATE chat_stats SET n = n - 1, last = COALESCE((SELECT MAX(ts) FROM messages WHERE chat = old.chat), 0) WHERE chat = old.chat;
@@ -348,6 +350,10 @@ export class Store {
   private aliasMap: Map<string, string> | null = null;
 
   private index: SearchIndex;
+  /** Messages older than this are not stored: the account is at its size and they would be trimmed straight away. */
+  private floor: number | null = null;
+  /** How many arriving messages the floor turned away since the last takeSkipped(). */
+  private skipped = 0;
 
   constructor(private sql: SqlStorage, private tx: <T>(fn: () => T) => T, private vault: Vault, private tally?: WriteTally) {
     this.index = new SearchIndex(sql, vault, (data) => vault.open<MsgBlob>(data, MSG).b);
@@ -470,6 +476,7 @@ export class Store {
     const id = `react:${r.target}:${sender ?? '?'}`;
     const old = this.sql.exec<{ ts: number }>(`SELECT ts FROM messages WHERE chat = ? AND id = ?`, cid, id).toArray()[0];
     if (old && old.ts > r.ts) return 0; // an older update arriving late
+    if (!old && r.emoji && this.below(r.ts)) return 0;
     if (!r.emoji) {
       if (old) this.sql.exec(`DELETE FROM messages WHERE chat = ? AND id = ?`, cid, id);
       return 0;
@@ -543,7 +550,9 @@ export class Store {
         };
 
         const existing = this.sql.exec<{ sender: string | null; data: ArrayBuffer }>(`SELECT sender, data FROM messages WHERE chat = ? AND id = ?`, cid, key.id).toArray()[0];
-        if (!existing) {
+        if (!existing && this.below(ts)) {
+          // older than anything a full free account keeps: writing it would only mean deleting it again
+        } else if (!existing) {
           const blob: MsgBlob = { b: d.body };
           if (msg.pushName) blob.p = msg.pushName;
           if (senderJid && senderJid !== 'me') blob.s = senderJid;
@@ -662,6 +671,57 @@ export class Store {
   counts() {
     const r = this.sql.exec<{ messages: number; chats: number }>(`SELECT COALESCE(SUM(n), 0) AS messages, COUNT(*) AS chats FROM chat_stats`).toArray()[0];
     return { messages: r.messages, chats: r.chats };
+  }
+
+  // ----- keeping a free account to its size -----
+
+  /** Turn away arriving messages older than `ts` (null: take everything). See trimTo. */
+  setFloor(ts: number | null) { this.floor = ts; }
+  /** How many messages the floor turned away since the last call. */
+  takeSkipped(): number { const n = this.skipped; this.skipped = 0; return n; }
+  private below(ts: number): boolean {
+    if (this.floor === null || ts >= this.floor) return false;
+    this.skipped++;
+    return true;
+  }
+
+  /**
+   * Keep the newest `keep` messages and delete the rest, by timestamp, since WhatsApp's history sync doesn't arrive
+   * newest first. Messages sharing the cutoff's timestamp all stay, so a few more than `keep` can remain.
+   *
+   * Durable Objects bill each row written, so this works a chat at a time rather than a message at a time: one
+   * DELETE per chat (a range on the (chat, ts) index), one chat_stats write per chat instead of the delete trigger's
+   * one per message, and the search blocks that held only deleted messages dropped whole. A block straddling the
+   * cutoff keeps its filter; stale bits there only cost an extra read on some searches, never a missed match.
+   *
+   * Returns how many messages went, and the oldest timestamp kept (null if nothing needed to go).
+   */
+  trimTo(keep: number): { deleted: number; floor: number | null } {
+    if (keep <= 0 || this.counts().messages <= keep) return { deleted: 0, floor: null };
+    // the keep-th newest timestamp: one read of the timestamps, no index needed (and none kept, since one costs a write per message)
+    const cutoff = this.sql.exec<{ ts: number }>(`SELECT ts FROM messages ORDER BY ts DESC LIMIT 1 OFFSET ?`, keep - 1).toArray()[0]?.ts;
+    if (cutoff === undefined) return { deleted: 0, floor: null };
+    let deleted = 0;
+    this.tx(() => {
+      // chat_stats is kept right below, once per chat; the trigger would do it once per message
+      this.sql.exec(`DROP TRIGGER IF EXISTS chat_stats_ad`);
+      for (const st of this.sql.exec<{ chat: string; n: number }>(`SELECT chat, n FROM chat_stats`).toArray()) {
+        const gone = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE chat = ? AND ts < ?`, st.chat, cutoff).toArray()[0].n;
+        if (!gone) continue;
+        this.sql.exec(`DELETE FROM messages WHERE chat = ? AND ts < ?`, st.chat, cutoff);
+        // what's left is the newest, so the chat's latest timestamp doesn't change
+        if (gone >= st.n) this.sql.exec(`DELETE FROM chat_stats WHERE chat = ?`, st.chat);
+        else this.sql.exec(`UPDATE chat_stats SET n = n - ? WHERE chat = ?`, gone, st.chat);
+        this.sql.exec(`DELETE FROM search_blocks WHERE chat = ? AND last < ?`, st.chat, cutoff);
+        deleted += gone;
+      }
+      this.sql.exec(CHAT_STATS_AD);
+      // senders with nothing left can't need rewriting when their lid is resolved
+      if (deleted) this.sql.exec(`DELETE FROM lid_senders WHERE sender NOT IN (SELECT DISTINCT sender FROM messages WHERE sender IS NOT NULL)`);
+    });
+    this.dirty();
+    this.index.reset();
+    return { deleted, floor: cutoff };
   }
 
   /** A sender stored under a lid, so a later lid-to-number mapping knows there is something to rewrite. */

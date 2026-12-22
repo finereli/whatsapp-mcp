@@ -1,47 +1,28 @@
 /**
- * Who someone is, and how their data key travels with them. Two modes, picked by config:
+ * Who someone is, and how their data key travels with them.
  *
- *   - Single user (set the OWNER_PASSWORD secret): one account named "owner", for people running their own copy.
- *     The first sign-in with OWNER_PASSWORD creates the account; after that the account's own password is what
- *     counts (it starts out the same). The password is what unlocks the data (see vault.ts).
- *   - Many users (leave OWNER_PASSWORD unset and set OPEN_SIGNUP=true): people sign in with Google through a
- *     login service (finereli-login by default). The service says who they are and hands this server a data key
- *     for them, the same on every login, so there is no password to type or lose. The catch is that the service's
- *     operator can derive that key: the data is encrypted at rest, not hidden from whoever runs the service.
- *   - Neither: nobody can sign in. A fresh deployment that forgot to pick a mode must not turn into a free
- *     service for strangers.
+ * This server is for one person: set the OWNER_PASSWORD secret and there is one account, named "owner". The first
+ * sign-in with OWNER_PASSWORD creates it; after that the account's own password is what counts (it starts out the
+ * same). The password is what unlocks the data (see vault.ts). Without OWNER_PASSWORD nobody can sign in, unless a
+ * deployment's extension signs people in its own way (see extension.ts).
  *
- * Either way a sign-in produces the data key, and the key is carried from there inside tokens: the OAuth grant
- * for agents, and a session for the browser. Both keep it encrypted under the token itself, so this server
- * stores nothing that can open a user's data on its own.
+ * A sign-in produces the data key, and the key is carried from there inside tokens: the OAuth grant for agents, and
+ * a session for the browser. Both keep it encrypted under the token itself, so this server stores nothing that can
+ * open a user's data on its own.
  */
-import { createHash } from 'node:crypto';
-import { createAccount, KEY_STRETCH, newToken, openAccount, tokenId, unwrapForToken, wrapForToken } from './vault.js';
+import { createAccount, newToken, openAccount, tokenId, unwrapForToken, wrapForToken } from './vault.js';
 import type { AccountRecord } from './vault.js';
 import type { WhatsAppStore } from './whatsapp-do.js';
-import type { Registry } from './registry.js';
-import { serverMode } from './limits.js';
+import { ext } from './extension.js';
 
 export interface AuthEnv {
   OAUTH_KV: KVNamespace;
   WA: DurableObjectNamespace<WhatsAppStore>;
-  REGISTRY: DurableObjectNamespace<Registry>;
   OWNER_PASSWORD?: string;
-  /** "true" to run for many people, signing in through the login service. Many-user mode has to be asked for. */
-  OPEN_SIGNUP?: string;
-  /** The login service that says who someone is and hands over their data key. Defaults to finereli's. */
-  LOGIN_URL?: string;
-  /** Most accounts the service will have (many-user mode). 0 or unset: no cap. */
-  SIGNUP_LIMIT?: string;
   /** Email alerts to the operator (see notify.ts). */
   ALERT_EMAIL?: SendEmail;
   ALERT_TO?: string;
   ALERT_FROM?: string;
-  /** The operator's X handle, shown where people are told to get in touch. */
-  CONTACT_X?: string;
-  /** Per-account caps for many-user mode (see limits.ts). 0 means no cap. */
-  MAX_MESSAGES?: string;
-  MAX_DB_MB?: string;
   /** IANA zone for the single user's timestamps. Defaults to the zone of the browser that first signed in. */
   TIMEZONE?: string;
 }
@@ -58,26 +39,17 @@ export async function sameSecret(a: string, b: string) {
   return (crypto.subtle as any).timingSafeEqual(x, y) as boolean;
 }
 
-export const isSingleUser = (env: AuthEnv) => Boolean(env.OWNER_PASSWORD);
-export { serverMode };
-export type { Mode } from './limits.js';
-export const NOT_SET_UP = 'This server has no sign-in configured. Its owner needs to set OWNER_PASSWORD (for one person), or OPEN_SIGNUP=true (for many).';
+/** One person with a password, rather than an extension that signs people in its own way. */
+export const isSingleUser = (env: AuthEnv) => Boolean(env.OWNER_PASSWORD) && !ext().signsIn;
+/** Can anyone sign in at all? */
+export const isSetUp = (env: AuthEnv) => Boolean(env.OWNER_PASSWORD) || Boolean(ext().signsIn);
+export const NOT_SET_UP = 'This server has no sign-in configured. Its owner needs to set the OWNER_PASSWORD secret.';
 export const MIN_PASSWORD = 12;
 
-/** One Durable Object per person. In many-user mode it is found by a hash of their Google id (the email lives in the registry, apart). */
-export const userIdFor = (env: AuthEnv, sub?: string) =>
-  isSingleUser(env) ? 'owner' : createHash('sha256').update(`whatsapp-mcp:google:${sub ?? ''}`).digest('hex').slice(0, 32);
-
-/** How many accounts the service takes (SIGNUP_LIMIT), 0 for no cap. Every page that mentions the limit reads it from here. */
-export const signupLimitOf = (env: AuthEnv) => (Number(env.SIGNUP_LIMIT) > 0 ? Math.floor(Number(env.SIGNUP_LIMIT)) : 0);
-
-export const seatRegistry = (env: AuthEnv) => env.REGISTRY.get(env.REGISTRY.idFromName('seats'));
+/** The one account's Durable Object is named "owner". */
+export const OWNER = 'owner';
 
 export const accountStub = (env: AuthEnv, userId: string) => env.WA.get(env.WA.idFromName(userId));
-
-/** The same stub, unlocked with the person's data key. */
-/** Most WhatsApp numbers one person can link. Each extra number takes a seat. */
-export const MAX_NUMBERS = 3;
 
 /**
  * One of a person's WhatsApp numbers. The main one (slot 1) is the account's own object, as it always was; each
@@ -118,7 +90,7 @@ export async function takePending(env: AuthEnv, id: string) {
 
 // ---------- the single user's password ----------
 
-export type Attempt = { ok: true; who: Identity; seats?: { taken: number; limit: number; signups: number } } | { ok: false; error: string; status: number; full?: boolean };
+export type Attempt = { ok: true; who: Identity } | { ok: false; error: string; status: number };
 const fail = (error: string, status = 401): Attempt => ({ ok: false, error, status });
 
 let decoy: AccountRecord | null = null;
@@ -126,8 +98,8 @@ let decoy: AccountRecord | null = null;
 /** Check the single user's password, creating the account on its first sign-in. */
 export async function signIn(env: AuthEnv, form: { password: string }, timezone: string): Promise<Attempt> {
   const { password } = form;
-  if (!isSingleUser(env)) return fail(serverMode(env) === 'unset' ? NOT_SET_UP : 'This server signs in with Google.', serverMode(env) === 'unset' ? 503 : 403);
-  const userId = userIdFor(env);
+  if (!env.OWNER_PASSWORD) return fail(NOT_SET_UP, 503);
+  const userId = OWNER;
   const stub = accountStub(env, userId);
 
   const { record, retryAfter } = await stub.account();
@@ -149,45 +121,6 @@ export async function signIn(env: AuthEnv, form: { password: string }, timezone:
   const dek = await openAccount(password, record);
   await stub.noteLogin(Boolean(dek));
   return dek ? { ok: true, who: { userId, dek } } : fail('Wrong password.');
-}
-
-// ---------- signing in with the login service ----------
-
-export const loginService = (env: AuthEnv) => (env.LOGIN_URL ?? 'https://login.finereli.com').replace(/\/+$/, '');
-
-/** Where to send the browser: the login service, which returns to /auth/callback?p=<id> with a one-time code. */
-export const loginServiceUrl = (env: AuthEnv, origin: string, p: string) =>
-  `${loginService(env)}/start?return=${encodeURIComponent(`${origin}/auth/callback?p=${p}`)}`;
-
-/** Trade the one-time code for who the person is and their data key. Null if the code is no good. */
-export async function redeemLoginCode(env: AuthEnv, code: string): Promise<{ sub: string; key: string; email?: string } | null> {
-  const res = await fetch(`${loginService(env)}/exchange`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, key: true }) });
-  if (!res.ok) return null;
-  const body = (await res.json()) as { key?: string; user?: { sub?: string; email?: string } };
-  // the email is never stored with the account; it only fills in the waitlist form if the service is full
-  return body.key && body.user?.sub ? { sub: body.user.sub, key: body.key, email: body.user.email } : null;
-}
-
-/** A person the login service vouched for: open their account, or make one if they are new and there is room. */
-export async function signInWithLogin(env: AuthEnv, who: { sub: string; key: string }, timezone: string): Promise<Attempt> {
-  if (serverMode(env) !== 'multi') return fail(isSingleUser(env) ? 'This server is for one person.' : NOT_SET_UP, 403);
-  const userId = userIdFor(env, who.sub);
-  const stub = accountStub(env, userId);
-  const { record } = await stub.account();
-  if (record) {
-    const dek = await openAccount(who.key, record);
-    return dek ? { ok: true, who: { userId, dek } } : fail('The login service gave a different key than this account was made with, so it can\'t be opened.', 403);
-  }
-  const limit = signupLimitOf(env);
-  const registry = seatRegistry(env);
-  const seat = await registry.claim(limit);
-  if (!seat.ok) return { ok: false, error: `This service is full: it takes ${limit} people for now.`, status: 503, full: true };
-  const made = await createAccount(who.key, KEY_STRETCH);
-  if (!(await stub.createAccount(made.record, timezone))) {
-    await registry.release(true); // lost a race with another first sign-in; it exists now
-    return signInWithLogin(env, who, timezone);
-  }
-  return { ok: true, who: { userId, dek: made.dek }, seats: { taken: seat.count, limit, signups: seat.signups } };
 }
 
 // ---------- sessions: a token that carries the key ----------
