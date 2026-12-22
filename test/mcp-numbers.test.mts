@@ -11,6 +11,8 @@ const state: Record<string, Num> = {
   'u1#2': { label: 'Work', paired: true, phone: '+14155550123', messages: 120 },
 };
 const calls: string[] = [];
+const plans: Record<string, any> = {};
+let limitNote: any = null;
 let delivering = false;
 let broken = false;
 const pullWaits: (number | undefined)[] = [];
@@ -25,8 +27,13 @@ function stub(name: string) {
     account: async () => ({ record: { created: 1 } }),
     createAccount: async () => { calls.push(`createAccount ${name}`); return true; },
     timezone: async () => 'Europe/Lisbon',
+    plan: async () => plans[name] ?? null, setPlan: async (p: any) => { plans[name] = p; },
+    limitNotice: async () => { const n = limitNote; limitNote = null; return n; },
     isPaired: async () => s().paired,
-    linkInfo: async () => ({ paired: s().paired, phone: s().phone, messages: s().messages, lastPull: Date.now() - 600_000 }),
+    linkInfo: async () => ({
+      paired: s().paired, phone: s().phone, messages: s().messages, lastPull: Date.now() - 600_000, chats: 3,
+      ...(env.OPEN_SIGNUP ? { plan: plans[name]?.paid ? 'paid' : 'free', price: '$12 a month', hint: 'To upgrade, call the `upgrade` tool.', limits: { messages: plans[name]?.paid ? 0 : 100, free: 100, mb: 300 }, trimmed: plans[name]?.paid ? null : { messages: 9260, at: 1, oldest: 1_790_000_000 }, grace: null } : {}),
+    }),
     logout: async () => { calls.push(`logout ${name}`); s().paired = false; s().phone = null; },
     destroy: async () => { calls.push(`destroy ${name}`); delete state[name]; },
     requestPairingCode: async (phone: string) => { calls.push(`code ${name} ${phone}`); return 'ABCD-1234'; },
@@ -39,9 +46,10 @@ function stub(name: string) {
 }
 const env: any = {
   WA: { idFromName: (n: string) => n, get: (id: string) => objects.get(id) ?? (objects.set(id, stub(id)), objects.get(id)) },
-  REGISTRY: { idFromName: (n: string) => n, get: () => ({ claim: async () => ({ ok: true, count: 7 }), release: async () => 6, email: async () => null }) },
+  REGISTRY: { idFromName: (n: string) => n, get: () => ({ claim: async () => ({ ok: true, count: 7 }), release: async () => 6, email: async () => null, setPaid: async (u: string, n: number) => { paidSeats[u] = n; return 0; } }) },
   SIGNUP_LIMIT: '1000',
 };
+const paidSeats: Record<string, number> = {};
 const who = { userId: 'u1', dek: Buffer.alloc(32).toString('base64') };
 let id = 0;
 async function rpc(method: string, params: any = {}) {
@@ -103,5 +111,32 @@ assert.match(await call('list_chats', {}), /42 messages in the last sync could n
 broken = false;
 assert.doesNotMatch(await call('list_chats', {}), /could not be decrypted/);
 ok('reads warn about undecryptable messages until a clean sync');
+
+// ---------- a deployment's extension (see extension.ts): its plan, tools and hooks reach the agent ----------
+assert.ok(!names.includes('upgrade'), 'the open-source server has no upgrade tool');
+const { setExtension } = await import('../src/extension.ts');
+const hookCalls: string[] = [];
+Object.assign(env, { OPEN_SIGNUP: 'true' });
+setExtension({
+  paidPlan: () => ({ price: '$12 a month', hint: 'To upgrade, call the `upgrade` tool.' }),
+  accountTools: ['upgrade'],
+  beforeToolCall: async (_e, u) => { hookCalls.push(`before ${u}`); },
+  tools: (server, t) => server.registerTool('upgrade', { description: 'Buy the paid plan.', inputSchema: {} }, async () => t.text(`checkout for ${t.userId} from ${t.origin}`)),
+});
+plans.u1 = undefined;
+const listed = ((await rpc('tools/list')) as any).tools;
+const up = listed.find((t: any) => t.name === 'upgrade');
+assert.ok(up && !('number' in (up.inputSchema.properties ?? {})), 'an extension tool for the whole account takes no number');
+assert.equal(await call('upgrade'), 'checkout for u1 from https://beta.test');
+assert.ok(hookCalls.includes('before u1'), 'the extension runs before each tool call');
+ok('an extension adds tools, account-wide where it says, and runs before each call');
+assert.match(await call('link_status'), /Free plan: this number keeps its newest 100 messages[\s\S]*9,260 older messages were trimmed[\s\S]*call the `upgrade` tool/);
+limitNote = { kind: 'trimmed', trimmed: 9260, oldest: 1_790_000_000, keep: 100 };
+assert.match(await call('list_chats', {}), /^\(Heads up: this number is on the free plan[\s\S]*9,260 older ones have been trimmed[\s\S]*\$12 a month[\s\S]*call the `upgrade` tool[\s\S]*a chat on u1/);
+assert.doesNotMatch(await call('list_chats', {}), /Heads up/);
+limitNote = { kind: 'grace', until: Date.UTC(2027, 0, 20), keep: 100, messages: 9360 };
+assert.match(await call('list_chats', {}), /On 2027-01-20 its history will be trimmed to the newest 100 unless it upgrades[\s\S]*upgrade/);
+ok('the plan on offer and how to get it reach the agent at the limit: link_status, trims, grace');
+setExtension({});
 
 console.log('\nall passed');

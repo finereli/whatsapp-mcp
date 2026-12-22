@@ -6,7 +6,7 @@ import { decryptMedia, downloadMedia } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
 import { fileIssue } from '../src/feedback.ts';
 import { mintMediaLink, readMediaLink, readSession } from '../src/auth.ts';
-import { limitsOf, verdict } from '../src/limits.ts';
+import { isPaid, limitsOf, planLine, verdict } from '../src/limits.ts';
 import { pullFailed } from '../src/pull-outcome.ts';
 import { decide } from '../src/canary-state.ts';
 import { createAccount, KDF_ITERATIONS, KEY_STRETCH, newToken, PBKDF2_PASS, openAccount, rewrap, tokenId, unwrapForToken, Vault, wrapForToken } from '../src/vault.ts';
@@ -321,21 +321,124 @@ check('other meta kept', (old.db.prepare(`SELECT v FROM meta WHERE k='last_pull'
 const oldRaw = dumpOf(old.db);
 check('nothing readable is left after migrating', !['plaintext secret', 'Gilad', 'Dana', '9725242', 'session-', 'noon'].some((s) => oldRaw.includes(s)), ['plaintext secret', 'Gilad', 'Dana', '9725242', 'session-', 'noon'].filter((s) => oldRaw.includes(s)));
 
-// ---------- size limits ----------
+// ---------- size limits: free keeps the newest, paid keeps everything ----------
 
 const MB = 1024 * 1024;
 const many = { OWNER_PASSWORD: undefined, SIGNUP_LIMIT: '100', OPEN_SIGNUP: 'true' } as any;
-check('many-user mode has default caps', limitsOf(many).messages === 250_000 && limitsOf(many).bytes === 300 * MB, limitsOf(many));
-check('single-user mode has none', limitsOf({ OWNER_PASSWORD: 'x'.repeat(12) } as any).messages === 0 && limitsOf({ OWNER_PASSWORD: 'x'.repeat(12) } as any).bytes === 0);
-check('settings override the defaults', limitsOf({ ...many, MAX_MESSAGES: '1000', MAX_DB_MB: '5' }).messages === 1000 && limitsOf({ ...many, MAX_MESSAGES: '1000', MAX_DB_MB: '5' }).bytes === 5 * MB);
-check('0 turns a cap off', limitsOf({ ...many, MAX_MESSAGES: '0', MAX_DB_MB: '0' }).messages === 0);
-check('nonsense falls back to the default', limitsOf({ ...many, MAX_MESSAGES: 'lots' }).messages === 250_000);
-const lim = { messages: 1000, bytes: 10 * MB };
-check('under the caps is fine', verdict({ messages: 1000, bytes: 10 * MB }, lim, true) === null);
-check('too many messages while linking is turned away', verdict({ messages: 1001, bytes: 1 }, lim, true) === 'reject');
-check('too much data while linking is turned away', verdict({ messages: 1, bytes: 10 * MB + 1 }, lim, true) === 'reject');
-check('an account that outgrows its cap later just pauses', verdict({ messages: 5000, bytes: 1 }, lim, false) === 'pause');
-check('no caps never rejects', verdict({ messages: 9e9, bytes: 9e12 }, { messages: 0, bytes: 0 }, true) === null);
+const owner = { OWNER_PASSWORD: 'x'.repeat(12) } as any;
+const NOW = 1_800_000_000_000, DAY = 86_400_000;
+check('a free account keeps 25,000 by default, with 300 MB of storage', limitsOf(many, null, NOW).keep === 25_000 && limitsOf(many, null, NOW).bytes === 300 * MB, limitsOf(many));
+check('FREE_MESSAGES and MAX_DB_MB override the defaults', limitsOf({ ...many, FREE_MESSAGES: '1000', MAX_DB_MB: '5' }, null, NOW).keep === 1000 && limitsOf({ ...many, MAX_DB_MB: '5' }, null, NOW).bytes === 5 * MB);
+check('FREE_MESSAGES=0 keeps everything', limitsOf({ ...many, FREE_MESSAGES: '0' }, null, NOW).keep === 0);
+check('nonsense falls back to the default', limitsOf({ ...many, FREE_MESSAGES: 'lots' }, null, NOW).keep === 25_000);
+check('one person\'s own copy has no caps', limitsOf(owner, null, NOW).keep === 0 && limitsOf(owner, null, NOW).bytes === 0);
+check('a paid account keeps everything', limitsOf(many, { paid: true }, NOW).keep === 0, limitsOf(many, { paid: true }, NOW));
+check('but keeps the storage safety net', limitsOf(many, { paid: true }, NOW).bytes === 300 * MB);
+check('paid through a date: paid until then', isPaid({ paid: true, until: NOW + DAY }, NOW) && limitsOf(many, { paid: true, until: NOW + DAY }, NOW).keep === 0);
+check('a renewal a day late is still paid (grace)', isPaid({ paid: true, until: NOW - DAY }, NOW));
+check('lapsed past the grace: free again', !isPaid({ paid: true, until: NOW - 4 * DAY }, NOW) && limitsOf(many, { paid: true, until: NOW - 4 * DAY }, NOW).keep === 25_000);
+check('a cancelled plan is free', !isPaid({ paid: false, until: NOW + DAY }, NOW) && !isPaid(null, NOW));
+const lim = { keep: 1000, bytes: 10 * MB };
+check('under the caps: nothing to do', verdict({ messages: 1000, bytes: 10 * MB }, lim) === null);
+check('too many messages: trim (never reject)', verdict({ messages: 1001, bytes: 1 }, lim) === 'trim');
+check('trimming comes before pausing', verdict({ messages: 1001, bytes: 11 * MB }, lim) === 'trim');
+check('too much storage: pause', verdict({ messages: 10, bytes: 10 * MB + 1 }, lim) === 'pause');
+check('a paid account past the storage cap pauses', verdict({ messages: 9e6, bytes: 11 * MB }, { keep: 0, bytes: 10 * MB }) === 'pause');
+check('no caps never does anything', verdict({ messages: 9e9, bytes: 9e12 }, { keep: 0, bytes: 0 }) === null);
+const free = { plan: 'free' as const, price: '$12 a month', limits: { messages: 25_000, mb: 300 }, trimmed: { messages: 228_849, at: 1, oldest: 1_700_000_000 } };
+const said = planLine(free, 25_000);
+check('the agent hears how many are kept, what was trimmed and from when', /newest 25,000/.test(said) && /228,849 older messages were trimmed/.test(said) && /2023-11-14/.test(said), said);
+check('and what the paid plan does', /paid plan \(\$12 a month\) keeps every message/.test(said), said);
+check('paid says so', planLine({ ...free, plan: 'paid' }, 300_000) === 'Paid plan: every message is kept.');
+check('one person\'s copy says nothing', planLine({ plan: null, price: null, limits: { messages: 0, mb: 0 }, trimmed: null }, 5) === '');
+
+// ---------- trimming a free account to its newest messages ----------
+{
+  const CHATS = ['111@s.whatsapp.net', '222@s.whatsapp.net', '333@g.us'];
+  const LIDSENDER = '55555@lid';
+  // message i is sent at ts 10_000 + i, in one of three chats; old ones say "ancient", new ones "recent"
+  const msg = (i: number) => {
+    const chat = CHATS[i % 3];
+    const group = chat.endsWith('@g.us');
+    const body = `${i < 250 ? 'ancient' : 'recent'} note ${i}`;
+    return M(`t${i}`, chat, 10_000 + i, body, false, group ? { key: { participant: i < 30 ? LIDSENDER : '444@s.whatsapp.net' } } : {});
+  };
+  const shuffle = <T,>(a: T[], seed = 7) => { const r = [...a]; for (let i = r.length - 1; i > 0; i--) { seed = (seed * 1103515245 + 12345) % 2 ** 31; const j = seed % (i + 1); [r[i], r[j]] = [r[j], r[i]]; } return r; };
+  const consistent = (t: ReturnType<typeof makeSql>) => {
+    const real = t.db.prepare(`SELECT chat, COUNT(*) AS n, MAX(ts) AS last FROM messages GROUP BY chat ORDER BY chat`).all();
+    const stats = t.db.prepare(`SELECT chat, n, last FROM chat_stats ORDER BY chat`).all();
+    return JSON.stringify(real) === JSON.stringify(stats);
+  };
+  const oldest = (t: ReturnType<typeof makeSql>) => (t.db.prepare(`SELECT MIN(ts) AS m FROM messages`).get() as any).m;
+
+  // linking a history over the limit, delivered out of order
+  const t1 = makeSql(); initSchema(t1.sql);
+  const s1 = new Store(t1.sql, (fn) => fn(), vault);
+  s1.search({ queries: ['warmup'], limit: 1 }); // build the search index, as a real account has
+  const all = Array.from({ length: 500 }, (_, i) => msg(i));
+  s1.ingestMessages(shuffle(all));
+  check('trim: 500 stored before trimming', s1.counts().messages === 500);
+  const blocksBefore = (t1.db.prepare(`SELECT COUNT(*) AS n FROM search_blocks`).get() as any).n;
+  const r1 = s1.trimTo(200);
+  check('link over the limit: the newest 200 are kept', s1.counts().messages === 200 && r1.deleted === 300 && oldest(t1) === 10_300 && r1.floor === 10_300, { r1, n: s1.counts(), oldest: oldest(t1) });
+  check('trim: chat_stats matches the messages', consistent(t1), [t1.db.prepare(`SELECT * FROM chat_stats`).all(), t1.db.prepare(`SELECT chat, COUNT(*) n FROM messages GROUP BY chat`).all()]);
+  check('trim: the delete trigger is back', (t1.db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name = 'chat_stats_ad'`).get() as any).n === 1);
+  check('trim: no search block is left holding only trimmed messages', (t1.db.prepare(`SELECT COUNT(*) AS n FROM search_blocks WHERE last < 10300`).get() as any).n === 0 && blocksBefore > 0);
+  check('trim: search finds kept messages and not trimmed ones', s1.search({ queries: ['recent'], limit: 500 }).hits[0].length === 200 && s1.search({ queries: ['ancient'], limit: 500 }).hits[0].length === 0);
+  check('trim: a sender with nothing left is no longer a lid to rewrite', (t1.db.prepare(`SELECT COUNT(*) AS n FROM lid_senders`).get() as any).n === 0);
+  check('trim: under the limit, nothing happens', s1.trimTo(200).deleted === 0 && s1.trimTo(0).deleted === 0);
+  // the derived tables still work after: a reaction removed later runs the trigger
+  s1.ingestMessages([{ key: { id: 'rx', remoteJid: CHATS[0], fromMe: true }, messageTimestamp: 20_000, message: { reactionMessage: { key: { id: 't498' }, text: '👍', senderTimestampMs: 20_000_000 } } } as any]);
+  s1.ingestMessages([{ key: { id: 'rx2', remoteJid: CHATS[0], fromMe: true }, messageTimestamp: 20_001, message: { reactionMessage: { key: { id: 't498' }, text: '', senderTimestampMs: 20_001_000 } } } as any]);
+  check('trim: chat_stats stays right through later inserts and deletes', consistent(t1) && s1.counts().messages === 200);
+
+  // growing past the limit later: new messages arrive, the oldest go
+  s1.setFloor(r1.floor);
+  s1.ingestMessages(Array.from({ length: 50 }, (_, i) => msg(500 + i)));
+  check('growing: 250 before the next trim', s1.counts().messages === 250);
+  const r2 = s1.trimTo(200);
+  check('growing past it later: back to the newest 200', s1.counts().messages === 200 && r2.deleted === 50 && oldest(t1) === 10_350 && consistent(t1), { r2, oldest: oldest(t1) });
+  // a late part of the history, older than everything kept, is turned away instead of written and deleted
+  s1.setFloor(r2.floor);
+  s1.takeSkipped();
+  const writes = t1.db.prepare(`SELECT COUNT(*) AS n FROM messages`).get() as any;
+  const added = s1.ingestMessages([msg(5), msg(100), msg(349)]);
+  check('growing: older arrivals are skipped, not stored', added === 0 && s1.takeSkipped() === 3 && (t1.db.prepare(`SELECT COUNT(*) AS n FROM messages`).get() as any).n === writes.n);
+  s1.setFloor(null);
+  check('without a floor (paid), older arrivals are stored', s1.ingestMessages([msg(5)]) === 1 && s1.counts().messages === 201);
+
+  // a long history that arrived in order has many search blocks per chat: the old ones go whole
+  const t4 = makeSql(); initSchema(t4.sql);
+  const s4 = new Store(t4.sql, (fn) => fn(), vault);
+  s4.search({ queries: ['warmup'], limit: 1 });
+  const long = Array.from({ length: 1200 }, (_, i) => M(`L${i}`, CHATS[i % 3], 10_000 + i, `${i < 900 ? 'ancient' : 'recent'} line ${i}`));
+  for (let b = 0; b < long.length; b += 60) s4.ingestMessages(long.slice(b, b + 60));
+  const blocks4 = () => (t4.db.prepare(`SELECT COUNT(*) AS n FROM search_blocks`).get() as any).n;
+  const before4 = blocks4();
+  s4.trimTo(300);
+  check('trim: whole search blocks of trimmed messages are dropped', blocks4() < before4 && (t4.db.prepare(`SELECT COUNT(*) AS n FROM search_blocks WHERE last < 10900`).get() as any).n === 0, { before4, after: blocks4() });
+  check('trim: and search still finds what is kept, and only that', s4.search({ queries: ['recent'], limit: 1000 }).hits[0].length === 300 && s4.search({ queries: ['ancient'], limit: 1000 }).hits[0].length === 0);
+  s4.ingestMessages([M('L-new', CHATS[0], 20_000, 'recent arrival after trimming')]);
+  check('trim: new messages are indexed after a trim', s4.search({ queries: ['arrival'], limit: 5 }).hits[0].length === 1);
+
+  // out-of-order arrival, trimmed after every batch the way a pull does: the result is the newest, whatever the order
+  const t3 = makeSql(); initSchema(t3.sql);
+  const s3 = new Store(t3.sql, (fn) => fn(), vault);
+  const sh = shuffle(all, 99);
+  let skipped = 0, deleted = 0;
+  for (let b = 0; b < sh.length; b += 37) {
+    s3.ingestMessages(sh.slice(b, b + 37));
+    const r = s3.trimTo(120);
+    deleted += r.deleted;
+    if (r.floor !== null) s3.setFloor(r.floor);
+    skipped += s3.takeSkipped();
+  }
+  const kept = (t3.db.prepare(`SELECT id FROM messages ORDER BY ts`).all() as any[]).map((r) => r.id);
+  check('out of order: exactly the newest 120 remain', kept.length === 120 && kept[0] === 't380' && kept[119] === 't499', { n: kept.length, first: kept[0], last: kept.at(-1) });
+  check('out of order: every message is either kept, trimmed or skipped', 120 + deleted + skipped === 500, { deleted, skipped });
+  check('out of order: skipping saved writes', skipped > 0, skipped);
+  check('out of order: chat_stats matches', consistent(t3));
+}
 
 // ---------- phone parsing ----------
 

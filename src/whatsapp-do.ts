@@ -24,7 +24,9 @@ import type { MediaKind, MediaRef } from './store.js';
 import { downloadMedia } from './media.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
 import { Vault } from './vault.js';
-import { limitsOf, verdict } from './limits.js';
+import { GRANDFATHER_MS, WHALE_MESSAGES, isPaid, limitsOf, serverMode, verdict, type LimitNotice, type Plan } from './limits.js';
+import { paidPlan } from './extension.js';
+import { notify } from './notify.js';
 import { VERSION_REFUSED, useLiveVersion, waVersion } from './wa-version.js';
 import { FAILURE_HINT, RETRY_MS, pullFailed, type PullFailure } from './pull-outcome.js';
 import { contactText, xHandle } from './ui.js';
@@ -74,6 +76,9 @@ const silent = (sink?: (level: string, args: unknown[]) => void) => {
 const LOCK_AFTER = 5;
 const MAX_LOCK_MS = 60 * 60_000;
 const b64 = (b: ArrayBuffer) => Buffer.from(b).toString('base64');
+
+/** Messages trimmed from a free account so far, when it last happened, and the oldest timestamp kept (seconds). */
+interface Trimmed { messages: number; at: number; oldest: number }
 
 interface Unlocked { dek: string; vault: Vault; auth: ReturnType<typeof sqliteAuthState>; store: Store }
 
@@ -125,6 +130,7 @@ export class WhatsAppStore extends DurableObject<Env> {
     if (sql.exec(`SELECT 1 FROM account WHERE k = 'record'`).toArray().length) return false;
     sql.exec(`INSERT INTO account (k, v) VALUES ('record', ?)`, JSON.stringify(record));
     this.setMeta('tz', timezone);
+    this.setMeta('trim_grace', '0'); // made since trimming arrived: no grace period (see graceUntil)
     return true;
   }
 
@@ -189,10 +195,42 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** This account has had the current notice, shown or skipped. */
   markNotice() { this.setMeta('notice', NOTICE.id); }
   /** A step in this number's life, for the operator's funnel (/debug?u=stats). Counts, never who. */
-  private milestone(step: string) {
+  private milestone(step: string, kind = 'step', by = 1) {
     if (!this.env.REGISTRY || this.env.OWNER_PASSWORD) return; // only the hosted service keeps stats
-    this.ctx.waitUntil(this.env.REGISTRY.get(this.env.REGISTRY.idFromName('seats')).bump('step', step).catch(() => {}));
+    this.ctx.waitUntil(this.env.REGISTRY.get(this.env.REGISTRY.idFromName('seats')).bump(kind, step, by).catch(() => {}));
   }
+
+  // ---------- the plan: free or paid (no key needed) ----------
+
+  /** What the payment provider last said about this account. Every number of an account holds its own copy. */
+  plan(): Plan | null {
+    if (!hasSchema(this.ctx.storage.sql)) return null;
+    const v = this.meta('plan');
+    return v ? (JSON.parse(v) as Plan) : null;
+  }
+
+  /** Record a change of plan. Paying lifts the message limit from the next pull on; stopping brings trimming back. */
+  setPlan(plan: Plan | null) {
+    if (!hasSchema(this.ctx.storage.sql)) return;
+    if (plan) this.setMeta('plan', JSON.stringify(plan));
+    else this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'plan'`);
+    if (isPaid(plan)) this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'trim_floor'`);
+    this.unlocked?.store.setFloor(null); // set again from the limits when the next pull starts
+  }
+
+  /**
+   * When an account from before trimming stops keeping everything (ms), or null. Such an account has no marker from
+   * createAccount, so the first time this code sees it, it gets GRANDFATHER_MS from then, stored so it never moves.
+   */
+  graceUntil(now = Date.now()): number | null {
+    if (serverMode(this.env) !== 'multi' || !hasSchema(this.ctx.storage.sql)) return null;
+    let v = this.meta('trim_grace');
+    if (v === null) { v = String(now + GRANDFATHER_MS); this.setMeta('trim_grace', v); }
+    return Number(v) || null;
+  }
+
+  /** The limits in force for this account now. */
+  private limits() { return limitsOf(this.env, this.plan(), Date.now(), this.graceUntil()); }
   /** The first tool call an agent makes on this number. True once, then false. */
   firstCall(): boolean {
     if (this.meta('first_call')) return false;
@@ -213,10 +251,11 @@ export class WhatsAppStore extends DurableObject<Env> {
   /** Is a phone linked? Remembered in the clear because it is asked before there is a key. */
   isPaired(): boolean { return this.meta('paired') === '1'; }
 
-  private meta(k: string): string | null {
+  /** In the clear, no key needed. Protected so a deployment's subclass (see extension.ts) can keep its own flags. */
+  protected meta(k: string): string | null {
     return this.ctx.storage.sql.exec<{ v: string }>(`SELECT v FROM meta WHERE k = ?`, k).toArray()[0]?.v ?? null;
   }
-  private setMeta(k: string, v: string) {
+  protected setMeta(k: string, v: string) {
     this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)`, k, v);
   }
 
@@ -287,6 +326,9 @@ export class WhatsAppStore extends DurableObject<Env> {
   async startPairing() {
     this.lastPoll = Date.now();
     this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k IN ('rejected', 'full')`);
+    // a new link sends the history again, older messages included: count what this link trims, not the same ones twice
+    const trimmed = this.meta('trimmed');
+    if (trimmed && !this.session) this.setMeta('trimmed', JSON.stringify({ ...(JSON.parse(trimmed) as Trimmed), messages: 0 }));
     if (!this.session) {
       this.session = this.runSession({ pairing: true, maxMs: PAIR_MAX_MS, idleMs: 8_000 })
         .finally(() => { this.session = null; });
@@ -413,29 +455,90 @@ export class WhatsAppStore extends DurableObject<Env> {
 
   /** Where this account stands against the size limits, for the pages and the agent to explain. */
   private standing() {
-    const lim = limitsOf(this.env);
+    const lim = this.limits();
     const rejected = this.meta('rejected');
+    const trimmed = this.meta('trimmed');
+    const many = serverMode(this.env) === 'multi';
     return {
+      // turned away for size by an earlier version, before trimming; cleared when the phone is linked again
       rejected: rejected ? (JSON.parse(rejected) as { messages: number; at: number }) : null,
       full: this.meta('full') === '1',
-      limits: { messages: lim.messages, mb: Math.round(lim.bytes / 1024 / 1024) },
+      /** `messages`: how many a free account keeps (0: all of them). */
+      limits: { messages: lim.keep, free: lim.free, mb: Math.round(lim.bytes / 1024 / 1024) },
+      /** Older messages deleted (or never stored) to keep a free account to its size: how many, and the oldest kept. */
+      trimmed: trimmed ? (JSON.parse(trimmed) as Trimmed) : null,
+      grace: this.graceShown(lim),
+      plan: (many ? (isPaid(this.plan()) ? 'paid' : 'free') : null) as 'free' | 'paid' | null,
+      /** The paid plan on offer, if any (see extension.ts): what it costs, and how an agent upgrades. */
+      price: paidPlan(this.env)?.price ?? null,
+      hint: paidPlan(this.env)?.hint ?? null,
       contact: xHandle(this.env.CONTACT_X) ?? null,
     };
+  }
+
+  /**
+   * Something about this number's size the agent should pass on, unasked: a grace period running out, or messages
+   * trimmed since it last heard. At most once a day, so it's news, not noise.
+   */
+  limitNotice(now = Date.now()): LimitNotice | null {
+    if (serverMode(this.env) !== 'multi' || isPaid(this.plan())) return null;
+    const seen = JSON.parse(this.meta('limit_notice') ?? '{"at":0,"trimmed":0}') as { at: number; trimmed: number };
+    if (now - seen.at < 86_400_000) return null;
+    const lim = this.limits();
+    const grace = this.graceShown(lim);
+    const trimmed = JSON.parse(this.meta('trimmed') ?? 'null') as Trimmed | null;
+    let n: LimitNotice | null = null;
+    if (grace) n = { kind: 'grace', until: grace.until, keep: grace.keep, messages: this.store.counts().messages };
+    else if (trimmed && trimmed.messages > seen.trimmed) n = { kind: 'trimmed', trimmed: trimmed.messages, oldest: trimmed.oldest, keep: lim.free };
+    if (n) this.setMeta('limit_notice', JSON.stringify({ at: now, trimmed: trimmed?.messages ?? 0 }));
+    return n;
+  }
+
+  /** An account in its grace period that is bigger than the free plan: when it will be trimmed, and to what. */
+  private graceShown(lim: { keep: number; free: number }): { until: number; keep: number } | null {
+    const until = this.graceUntil();
+    if (!until || Date.now() >= until || lim.keep || !lim.free || isPaid(this.plan())) return null;
+    return this.store.counts().messages > lim.free ? { until, keep: lim.free } : null;
   }
 
   private size() {
     return { messages: this.store.counts().messages, bytes: this.ctx.storage.sql.databaseSize ?? 0 };
   }
 
-  /** A history that is too big for this service: unlink the phone and delete what arrived. Runs after the session has ended. */
-  private async reject(total: number) {
-    this.setMeta('rejected', JSON.stringify({ messages: total, at: Date.now() }));
-    await this.logout();
-    // chat_stats and lid_senders go first, so deleting the messages doesn't run the stats triggers row by row
-    this.ctx.storage.sql.exec(`DROP TRIGGER IF EXISTS chat_stats_ad`);
-    for (const t of ['chat_stats', 'lid_senders', 'messages', 'chats', 'contacts', 'custom_names', 'alias']) this.ctx.storage.sql.exec(`DELETE FROM ${t}`);
-    initSchema(this.ctx.storage.sql); // puts the trigger back
-    this.keyed().store.reset();
+  /**
+   * Keep a free account to its size: delete the oldest messages past the limit, then turn away anything older than
+   * what's left as it arrives, which would only be deleted again. Counted for the operator (accounts and messages).
+   */
+  private trim(keep: number) {
+    const store = this.store;
+    const { deleted, floor } = store.trimTo(keep);
+    const skipped = store.takeSkipped();
+    if (floor !== null) { store.setFloor(floor); this.setMeta('trim_floor', String(floor)); }
+    if (!deleted && !skipped) return;
+    const before = this.meta('trimmed');
+    const prev: Trimmed | null = before ? JSON.parse(before) : null;
+    const now: Trimmed = { messages: (prev?.messages ?? 0) + deleted + skipped, at: Date.now(), oldest: floor ?? prev?.oldest ?? 0 };
+    this.setMeta('trimmed', JSON.stringify(now));
+    this.note(`trimmed ${deleted} stored and ${skipped} arriving messages older than ${new Date(now.oldest * 1000).toISOString().slice(0, 10)}`);
+    if (!prev) this.milestone('accounts', 'trim');
+    this.milestone('messages', 'trim', deleted + skipped);
+  }
+
+  /**
+   * A history past WHALE_MESSAGES (kept plus trimmed): log it and email the operator, once per number. Counts only.
+   */
+  private watchForWhale() {
+    if (serverMode(this.env) !== 'multi' || this.meta('whale')) return;
+    const kept = this.store.counts().messages;
+    const trimmed = (JSON.parse(this.meta('trimmed') ?? 'null') as Trimmed | null)?.messages ?? 0;
+    if (kept + trimmed <= WHALE_MESSAGES) return;
+    this.setMeta('whale', String(Date.now()));
+    const plan = isPaid(this.plan()) ? 'paid' : 'free';
+    const id = this.ctx.id.toString();
+    console.log(JSON.stringify({ whale: { object: id, kept, trimmed, plan } }));
+    this.milestone('accounts', 'whale');
+    this.ctx.waitUntil(notify(this.env, `whatsapp-mcp: a ${(kept + trimmed).toLocaleString('en-US')}-message history`,
+      `One number's history passed ${WHALE_MESSAGES.toLocaleString('en-US')} messages: ${kept.toLocaleString('en-US')} stored, ${trimmed.toLocaleString('en-US')} trimmed, on the ${plan} plan.\n\nObject: ${id}`));
   }
 
   /** Pull anything new from WhatsApp. Safe to call concurrently; callers share one session. */
@@ -443,8 +546,8 @@ export class WhatsAppStore extends DurableObject<Env> {
     if (!this.auth.isPaired()) throw new Error('not paired');
     if (this.meta('full') === '1') {
       // an account that was full may have room now, if the operator raised the limit or messages were removed
-      if (verdict(this.size(), limitsOf(this.env), false)) {
-        throw new Error(`This account has reached the size limit for this service, so new messages aren't being added.${contactText(this.env.CONTACT_X)}`);
+      if (verdict(this.size(), this.limits()) === 'pause') {
+        throw new Error(`This account has reached the storage limit for this service, so new messages aren't being added.${contactText(this.env.CONTACT_X)}`);
       }
       this.ctx.storage.sql.exec(`DELETE FROM meta WHERE k = 'full'`);
     }
@@ -485,7 +588,7 @@ export class WhatsAppStore extends DurableObject<Env> {
     const one = (q: string) => this.ctx.storage.sql.exec<{ n: number }>(q).toArray()[0].n;
     return {
       phase: this.phase, paired: this.isPaired(), unlocked: Boolean(this.unlocked), lastPull: Number(this.meta('last_pull') ?? 0),
-      messages: one(`SELECT COUNT(*) n FROM messages`), events: this.events,
+      messages: one(`SELECT COUNT(*) n FROM messages`), plan: this.plan(), trimmed: JSON.parse(this.meta('trimmed') ?? 'null'), events: this.events,
     };
   }
 
@@ -494,7 +597,13 @@ export class WhatsAppStore extends DurableObject<Env> {
   listChats(query: string | undefined, limit: number) { return this.store.listChats(query, limit); }
   resolveChat(ref: string) { return this.store.resolveChat(ref); }
   getMessages(o: Parameters<Store['getMessages']>[0]) { return this.store.getMessages(o); }
-  search(o: Parameters<Store['search']>[0]) { return this.store.search(o); }
+  /** Search, and say where a free account's history now starts if older messages were trimmed (seconds; null if none). */
+  search(o: Parameters<Store['search']>[0]) {
+    const t = this.meta('trimmed');
+    const trimmed = t && !isPaid(this.plan()) ? (JSON.parse(t) as Trimmed) : null;
+    const offer = paidPlan(this.env);
+    return { ...this.store.search(o), keptFrom: trimmed?.oldest ?? null, price: offer?.price ?? null, hint: offer?.hint ?? null };
+  }
   counts() { return this.store.counts(); }
   unnamedChats(limit: number) { return this.store.unnamedChats(limit); }
   unanswered(o: Parameters<Store['unanswered']>[0]) { return this.store.unanswered(o); }
@@ -652,19 +761,24 @@ export class WhatsAppStore extends DurableObject<Env> {
         if (opts.pairing) console.log(JSON.stringify({ pairing: { step, s: Math.round((Date.now() - started) / 1000), code: Boolean(this.pairingCode), ...extra } }));
       };
       this.trail = trail;
-      const baseCount = this.store.counts().messages;
-      const limits = limitsOf(this.env);
+      const limits = this.limits();
+      // a grace period that has run out, or a plan that lapsed, trims now rather than at the next message
+      if (limits.keep) this.trim(limits.keep);
+      // a free account already at its size turns away what's older than what it keeps (see trim)
+      const floor = Number(this.meta('trim_floor') ?? NaN);
+      this.store.setFloor(limits.keep && Number.isFinite(floor) && this.store.counts().messages >= limits.keep ? floor : null);
+      this.store.takeSkipped();
 
-      /** After each batch of messages: is the account too big? */
+      /** After each batch of messages: trim a free account to its size, or stop one past the storage cap. */
       const guard = async () => {
         if (done) return;
-        const total = baseCount + this.sessionAdded;
-        const v = verdict({ messages: total, bytes: this.ctx.storage.sql.databaseSize ?? 0 }, limits, opts.pairing);
-        if (!v) return;
-        this.note(`over the size limit (${total} messages): ${v}`);
-        await finish(v === 'reject' ? 'rejected' : 'full');
-        if (v === 'reject') await this.reject(total);
-        else this.setMeta('full', '1');
+        const now = () => ({ messages: this.store.counts().messages, bytes: this.ctx.storage.sql.databaseSize ?? 0 });
+        if (limits.keep) this.trim(limits.keep); // cheap when there's nothing to do: one read of chat_stats
+        this.watchForWhale();
+        if (verdict(now(), limits) !== 'pause') return;
+        this.note(`over the storage limit (${now().messages} messages): pause`);
+        await finish('full');
+        this.setMeta('full', '1');
       };
 
       const finish = async (reason: string) => {

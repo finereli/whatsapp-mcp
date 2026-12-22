@@ -25,7 +25,7 @@ Or let your assistant walk you through it. Paste this into Claude, ChatGPT or Gr
 
 It works with your personal WhatsApp, not only Business numbers, and from your assistant on your phone, the web or the desktop. Nothing runs on your computer.
 
-It's free for personal use, with a size limit per account. Later, I plan to charge businesses. To unlink WhatsApp and erase everything, press one button on your dashboard.
+It's free, and a free account keeps your newest 25,000 messages: older ones are trimmed as new ones arrive, and nobody is turned away for having a big history. The paid plan, $12 a month, keeps every message. To unlink WhatsApp and erase everything, press one button on your dashboard.
 
 Your messages are encrypted at rest with a key that comes from your sign-in. I run the login service, so in principle I could derive that key; "What it guarantees" below says exactly what that means. If you'd rather not trust me, [run your own copy](#run-your-own-copy) on Cloudflare or with Docker, with a key from a password only you know. Anyone can also run it as a service for other people: see "Running it for other people".
 
@@ -168,11 +168,32 @@ Set `OPERATOR_NAME` so the privacy policy and terms say who runs it. Those pages
 
 ### Caps, and getting told when you hit them
 
-A service for strangers needs limits, so there are three, all optional variables:
+A service for strangers needs limits, so there are a few, all optional variables:
 
-- `SIGNUP_LIMIT`: the most accounts. When it's reached, signup shows a "full for now" page with your contact. Deleting an account gives its seat back.
-- `MAX_MESSAGES` and `MAX_DB_MB`: the most one account can hold. They default to 250,000 messages and 300 MB in many-user mode, and `0` turns one off. A history that's too big when first linked is turned away: the phone is unlinked, everything received is deleted, and the person is told why and where to reach you. An account that grows past the cap later keeps what it has and stops adding new messages.
-- `CONTACT_X`: your X handle, shown on those pages, in the terms and privacy policy, and in what an agent says when an account is full or turned away.
+- `SIGNUP_LIMIT`: the most free accounts. When it's reached, signup shows a "full for now" page with your contact. Deleting an account gives its seat back. Paid accounts (below) don't count against it, and neither do the extra numbers they add.
+- `FREE_MESSAGES`: how many messages a free account keeps, newest first. Defaults to 25,000 in many-user mode; `0` keeps everything. Past it, the oldest messages (by when they were sent, not when they arrived, since WhatsApp's history sync comes in no particular order) are deleted to make room, when a phone is first linked and as new messages arrive later. Once an account is at its size, older history that arrives is skipped rather than written and deleted again. Nobody is turned away for a big history. The dashboard, `link_status` and `search_messages` say how many were trimmed and from what date the history starts.
+- `MAX_DB_MB`: a safety net on storage, 300 MB by default, for paid accounts too. An account past it keeps what it has and stops adding new messages.
+- `CONTACT_X`: your X handle, shown on those pages, in the terms and privacy policy, and in what an agent says when an account is full.
+
+A single-user copy (`OWNER_PASSWORD`) has no plans and keeps everything.
+
+The operator's daily stats (`/debug?u=stats`) count `trim.accounts` (accounts trimmed for the first time) and `trim.messages` (messages trimmed), and `whale.accounts`. A number whose history passes 250,000 messages (kept plus trimmed) is logged as `{"whale": ...}` and you get one email about it, with counts and the object id only.
+
+### Paid accounts, and selling a plan
+
+A paid account keeps every message, and its seats (one per number) stop counting against `SIGNUP_LIMIT`. An account's plan is stored on each of its numbers' objects (`meta.plan`: whether it's paid, until when, and a reference), with three days' grace after a paid period ends so a late renewal doesn't trim anyone. Going back to free brings trimming back from the next pull. After paying, linking the phone again brings back the older history WhatsApp still has. `applyPlan` in `numbers.ts` is the one place a change of plan goes through: it writes the plan to every number and moves the account's seats in or out of the paid count.
+
+On its own this server sells nothing. You can mark an account paid by hand: `POST /debug?u=<account id>&plan=paid` (or `plan=free`), with the PIN.
+
+To sell a plan, plug in an extension (`extension.ts`) instead of forking. Your own Worker entry imports this repository (a git submodule works), calls `setExtension()` once, and re-exports the default handler and the Durable Object classes; it can subclass `WhatsAppStore` to keep flags of its own. An extension can:
+
+- offer a paid plan (`paidPlan`: its price, and one sentence telling an agent how to get it). Then the dashboard, `link_status`, `search_messages` when older history was trimmed, and a notice at the top of a read when a pull trims messages or a grace period is running out (at most once a day per number), all mention the plan and that sentence, so an agent can offer it when the limit bites;
+- add routes (`fetch`, tried before the core's), such as a payment provider's webhook and checkout. The dashboard's billing button POSTs to `/pair/billing` and expects `{ url }`;
+- add MCP tools (`tools`; list the ones about the whole account in `accountTools` so they don't take `number`), and run something before every tool call (`beforeToolCall`);
+- have a say before an account is deleted (`beforeErase`; throw to stop it, for example if a subscription couldn't be cancelled);
+- add paragraphs to the hosted terms and privacy policy (`terms`, `privacy`).
+
+**Accounts from before trimming.** An account that existed before this version keeps everything for 30 days after its object first runs the new code (`GRANDFATHER_MS` in `limits.ts`; the deadline is stored per number as `meta.trim_grace` and never moves). Until then the dashboard, `link_status` and the agent say plainly that its history will be trimmed to the newest 25,000 messages on that date unless it upgrades. After it, the next pull trims it like any free account. Accounts made since get no grace period.
 
 To hear when seats run out, turn on [Email Routing](https://developers.cloudflare.com/email-routing/) for your domain, verify your address there, and add a `send_email` binding named `ALERT_EMAIL` with that address as `destination_address`, plus the vars `ALERT_TO` (the same address) and `ALERT_FROM` (any address on your domain). You get an email at every hundredth signup, at 80 percent of `SIGNUP_LIMIT`, and when it's full. Messages contain counts and nothing about anyone.
 
@@ -187,7 +208,7 @@ What it costs, from Cloudflare's published prices (estimates, not measured on a 
 | Compute and Durable Object time | included allowances are large | under a cent |
 | First import | a few minutes of CPU, once | under a cent |
 
-With the default caps, 100 people is about $10 a month at the absolute worst (everyone at the storage cap, which won't happen), and more likely $5 to $7. Cloudflare isn't the cost that matters. Support time is, and so is the risk below.
+With the default caps, 100 people is about $10 a month at the absolute worst (everyone at the storage cap, which won't happen), and more likely $5 to $7. A free account at 25,000 messages is a few MB. Trimming costs rows written like anything else (about three per message deleted, counting index entries), once per message that ages out; chat counts and search filters are fixed once per chat, not once per message. Cloudflare isn't the cost that matters. Support time is, and so is the risk below.
 
 The risk to weigh: every linked device connects from Cloudflare's datacenter addresses, and WhatsApp may flag that more readily than a phone's. If it restricts accounts, the people who signed up are the ones who lose. Say so plainly to anyone you invite. The terms of service and privacy policy already do.
 
@@ -300,8 +321,8 @@ All in the Durable Object's SQLite (`store.ts`). "Sealed" means a `Vault.seal` b
 - `chats(cid, data)`, `contacts(cid, data)`, `custom_names(cid, data)`. `cid` is the pid of the jid, and the sealed record holds the jid and the names. Display names resolve in memory (`nameOf` in `store.ts`), from a decrypted snapshot of these small tables that is dropped whenever they change: WhatsApp's chat name, then WhatsApp's contact name, then a saved name, then WhatsApp's notify name, then the latest push name seen in the chat, then the number. `custom_names` is what `set_contact_names` writes.
 - `alias(cid, data)`. WhatsApp is moving to anonymous `@lid` identifiers. This maps them to phone-number JIDs, and `addAlias` folds existing rows into the phone-number form so one person is one chat.
 - `auth(k, data)`. Baileys credentials and signal keys, with the key name hashed too, since `session-<number>.0` names a contact.
-- `meta(k, v)`, in the clear: `last_pull`, `paired`, `tz`, login throttling, a sealed canary, `schema`, `search_index`. `account(k, v)` holds the account record.
-- `chat_stats(chat, n, last)`: each chat's message count and newest timestamp, kept by triggers on `messages`, so counting never scans. Any new write to `messages` gets this for free; don't use `INSERT OR REPLACE` on it, because a replace removes the old row without running delete triggers.
+- `meta(k, v)`, in the clear: `last_pull`, `paired`, `tz`, login throttling, a sealed canary, `schema`, `search_index`, and for plans and trimming `plan`, `trimmed` (how many, and the oldest timestamp kept), `trim_floor` and `whale`. `account(k, v)` holds the account record.
+- `chat_stats(chat, n, last)`: each chat's message count and newest timestamp, kept by triggers on `messages`, so counting never scans. Any new write to `messages` gets this for free; don't use `INSERT OR REPLACE` on it, because a replace removes the old row without running delete triggers. The one exception is `trimTo`, which drops the delete trigger inside its transaction, deletes a chat's old messages in one statement, fixes `chat_stats` once per chat, and puts the trigger back.
 - `lid_senders(sender)`: senders stored under an unmapped `@lid`. `addAlias` only rewrites messages for lids in here.
 - `search_blocks(blk, chat, start, last, n, bloom)`: the search filters. See below.
 
@@ -359,7 +380,8 @@ These all cost real time to find. Read them before touching the Baileys parts.
 | `OPEN_SIGNUP` | var, optional | `"true"` turns on many-user mode: Google sign-in through the login service. |
 | `LOGIN_URL` | var, optional | The login service. Defaults to `https://login.finereli.com`. |
 | `SIGNUP_LIMIT` | var, optional | Most accounts in many-user mode. Unset or `0`: no cap. |
-| `MAX_MESSAGES`, `MAX_DB_MB` | var, optional | Most messages and storage in one account. Defaults in many-user mode: 250000 and 300. `0` means no cap. |
+| `FREE_MESSAGES` | var, optional | Messages a free account keeps, newest first; older ones are trimmed. Default in many-user mode: 25000. `0` keeps everything. Paid accounts keep everything. |
+| `MAX_DB_MB` | var, optional | Storage at which any account stops adding messages. Default in many-user mode: 300. `0` means no cap. |
 | `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | send_email binding and vars, optional | Where to email the operator at every hundredth signup and when seats run low and run out. |
 | `CONTACT_X` | var, optional | Your X handle, shown where people are told to get in touch. |
 | `OPERATOR_NAME` | var, optional | Shown on the privacy page and terms as who runs this server. |

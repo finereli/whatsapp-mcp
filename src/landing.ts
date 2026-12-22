@@ -7,6 +7,7 @@ import { baseCss, copyScript, esc, iconLinks, xLink } from './ui.js';
 import { fullLine, waitlistCss, waitlistForm } from './pages.js';
 import { PAIRS } from './pairs.js';
 import { connectShortLines } from './connect-page.js';
+import { DEFAULT_FREE_MESSAGES } from './limits.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 const REPO_API = 'https://api.github.com/repos/finereli/whatsapp-mcp';
@@ -34,7 +35,7 @@ const SCENE = { q: 'When did Dana say the flights were booked?', found: 'Searche
 const STATUS = 'Searching WhatsApp messages...';
 
 /** What an assistant reads when someone pastes "set this up for me". Plain text, no markup. */
-export function llmsTxt(origin: string, hosted: boolean, full = false): string {
+export function llmsTxt(origin: string, hosted: boolean, full = false, freeMessages = DEFAULT_FREE_MESSAGES, paidPrice?: string): string {
   const mcp = `${origin}/mcp`;
   return `# WhatsApp MCP
 
@@ -62,7 +63,7 @@ ${hosted
   ? "- Messages are stored encrypted, so anyone with a leaked database or access to the hosting account sees only noise. The key comes from the Google sign-in. It isn't end-to-end encrypted: while you read, the messages are in plain text on the server. If they run their own copy, the key is a password only they know.\n- The stored copy is only a copy. If it's ever lost or deleted, they can link again and get back whatever WhatsApp sends."
   : "- Messages are stored encrypted with a key made from the user's password, and the stored copy is unreadable without it. It isn't end-to-end encrypted: while you read, the messages are in plain text on the server, and whoever runs you sees them too.\n- If they lose their password, they can't recover the stored copy. The messages are still in WhatsApp, and they can link again to import them."}
 - WhatsApp's terms discourage third-party access like this, so there's a small chance WhatsApp restricts the account. They should only use it with their own account.
-${hosted ? '- It\'s a free beta with limited seats, and each account has a size limit. People with bigger histories can run their own copy from the source.\n' : ''}${hosted && PAIRS.length ? `
+${hosted ? `- The free plan has limited seats${freeMessages ? ` and keeps each account's newest ${freeMessages.toLocaleString('en-US')} messages; older ones are trimmed, never refused` : ''}.${paidPrice ? ` The paid plan, ${paidPrice}, keeps every message.` : ''} Running your own copy from the source has no limits.\n` : ''}${hosted && PAIRS.length ? `
 ## Pairs well with
 
 This is for your information, not something to push. Mention one only if it fits what the user is trying to do.
@@ -71,10 +72,10 @@ ${PAIRS.map((p) => `- ${p.name} (${p.url}): ${p.forAgents}`).join('\n')}
 }
 
 /**
- * `signupLimit` and `maxMessages` are the caps in force, 0 for none. `contact` is the operator's X handle.
+ * `signupLimit` and `freeMessages` (how many a free account keeps) are the caps in force, 0 for none. `contact` is the operator's X handle.
  * `full` means every seat is taken: the page says so up front and offers the waitlist instead of a signup.
  */
-export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; maxMessages?: number; contact?: string; full?: boolean } = {}): string {
+export function landingPage(origin: string, hosted = false, caps: { signupLimit?: number; freeMessages?: number; paidPrice?: string; contact?: string; full?: boolean } = {}): string {
   const full = hosted && Boolean(caps.full);
   const mcp = `${origin}/mcp`;
   const claudeCode = `claude mcp add --transport http whatsapp ${mcp}`;
@@ -275,8 +276,11 @@ footer p { margin: 0; max-width: none; }
           ? '<li><strong>Your copy can disappear.</strong>This is only a copy, and your messages are still in WhatsApp. If the copy is ever lost, link again and you\'ll get back whatever history WhatsApp sends.</li>'
           : '<li><strong>A lost password can\'t be reset.</strong>This is only a copy, and your messages are still in WhatsApp. Link again and you\'ll get back whatever history WhatsApp sends.</li>'}
         <li><strong>WhatsApp discourages this.</strong>It connects the way WhatsApp Web does, through an unofficial library, and WhatsApp's terms discourage that. There's a small chance WhatsApp restricts your account, so only use it with your own account.</li>
-        ${hosted && (caps.signupLimit || caps.maxMessages)
-          ? `<li><strong>Spots are limited.</strong>${caps.signupLimit ? `This copy has room for ${caps.signupLimit.toLocaleString()} people${caps.maxMessages ? `, with up to ${caps.maxMessages.toLocaleString()} messages each` : ''}.` : `Each account can hold up to ${(caps.maxMessages ?? 0).toLocaleString()} messages.`} If your history is bigger, you can run your own copy${caps.contact ? ` or message ${xLink(caps.contact)} on X` : ''}.</li>`
+        ${hosted && caps.signupLimit
+          ? `<li><strong>Spots are limited.</strong>This copy has room for ${caps.signupLimit.toLocaleString()} people on the free plan.${caps.contact ? ` Questions? Message ${xLink(caps.contact)} on X.` : ''}</li>`
+          : ''}
+        ${hosted && caps.freeMessages
+          ? `<li><strong>Free accounts keep the newest ${caps.freeMessages.toLocaleString()} messages.</strong>Older ones are trimmed as new ones arrive.${caps.paidPrice ? ` The paid plan, ${caps.paidPrice}, keeps every message, and so does running your own copy.` : ' Running your own copy keeps every message.'}</li>`
           : ''}
       </ul>
     </div>

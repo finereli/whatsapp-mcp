@@ -43,9 +43,9 @@
   //   "routes": [{ "pattern": "whatsapp.example.com", "custom_domain": true }],
   //
   // Many-user mode only:
-  //   "SIGNUP_LIMIT": "100"          most accounts. Deleting an account frees its seat.
-  //   "MAX_MESSAGES": "250000"       most messages in one account (these are the defaults; "0" means no cap)
-  //   "MAX_DB_MB": "300"             most storage in one account
+  //   "SIGNUP_LIMIT": "100"          most free accounts. Deleting an account frees its seat; paid accounts don't count.
+  //   "FREE_MESSAGES": "25000"       messages a free account keeps, newest first; older ones are trimmed (the default; "0" keeps all)
+  //   "MAX_DB_MB": "300"             storage at which any account, paid too, stops adding messages (the default)
   //   Email alerts for every 100th signup, when seats are nearly gone, and when they are. Needs Email Routing on your domain, with your
   //   address verified there:
   //     "send_email": [{ "name": "ALERT_EMAIL", "destination_address": "you@example.com" }],

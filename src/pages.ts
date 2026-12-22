@@ -258,17 +258,6 @@ function importScreen(s) {
   el('count').textContent = s.messages ? fmt(s.messages) + ' messages from ' + fmt(s.chats) + ' chats' + (typeof s.progress === 'number' ? ' (' + s.progress + '%)' : '') : 'Waiting for WhatsApp to send your history...';
 }
 
-function rejectedScreen(s) {
-  var lim = s.limits.messages ? fmt(s.limits.messages) + ' messages' : s.limits.mb + ' MB';
-  var dm = s.contact ? ' Message <a href="https://x.com/' + s.contact + '" rel="noopener">@' + s.contact + '</a> on X and we can talk about it.' : '';
-  if (!screen('rejected',
-    '<h1>Your history is too big for this service</h1>' +
-    '<p>WhatsApp sent more than this service takes (' + lim + '). Nothing was kept: what arrived has been deleted and your phone is unlinked.</p>' +
-    '<p>You can run your own copy, which has no limit: <a href="https://github.com/finereli/whatsapp-mcp">the setup guide</a> takes a few minutes.' + dm + '</p>' +
-    '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my account</button><a href="/signout">Sign out</a></div></div>')) return;
-  wireErase();
-}
-
 // someone who never finishes linking can still leave without asking anyone
 var BACK = '<div class="quiet"><a href="/">Back to your numbers</a></div>';
 var LEAVE = '<div class="quiet"><div class="row" id="relinkRow"><button class="text" id="erase" type="button">Delete my data</button><a href="/signout">Sign out</a></div></div>';
@@ -278,7 +267,7 @@ function wireErase() {
   el('erase').onclick = function () {
     el('relinkRow').innerHTML = '<span>Delete every message and your account? This can\\'t be undone.</span> <button class="primary" id="yes" type="button">Delete everything</button> <button class="text" id="no" type="button">Cancel</button>';
     el('no').onclick = function () { view = ''; };
-    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Deleting...'; post('/pair/delete').then(function () { location.href = '/signout'; }); };
+    el('yes').onclick = function () { this.disabled = true; this.textContent = 'Deleting...'; var b = this; post('/pair/delete').then(function (r) { return r.json(); }).then(function (j) { if (j.error) { b.disabled = false; b.textContent = 'Delete everything'; el('relinkRow').insertAdjacentHTML('beforeend', '<p class="err"></p>'); el('relinkRow').lastChild.textContent = j.error; } else location.href = '/signout'; }); };
   };
 }
 
@@ -298,8 +287,7 @@ function finish() {
 
 function tick() {
   get('/pair/status').then(function (s) {
-    if (s.rejected) rejectedScreen(s);
-    else if (s.paired && s.running && REQ) importScreen(s);
+    if (s.paired && s.running && REQ) importScreen(s);
     else if (s.paired) return doneScreen();
     else {
       if (mode === 'qr') { qrScreen(); var q = el('qr'); if (q && s.qrSvg) q.innerHTML = s.qrSvg; }
@@ -355,6 +343,8 @@ function dashboard(r) {
   var cards = h('div', { cls: 'cards' });
   r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
   app.appendChild(cards);
+  var bill = billingSection(r.numbers[0]);
+  if (bill) app.appendChild(bill);
   if (r.max > 1 && r.numbers.length < r.max) app.appendChild(addButton());
   if (r.max > 1) app.appendChild(h('p', { cls: 'muted hint', text: 'Your agent can do all of this too. Ask it to add, link, rename or remove a number.' }));
   app.appendChild(agentsSection());
@@ -367,6 +357,38 @@ function dashboard(r) {
   var importing = r.numbers.some(function (n) { return n.running; });
   refreshTimer = setTimeout(loadDashboard, importing ? 3000 : 30000);
 }
+// how much a number keeps, in plain words: the free plan's size, what was trimmed, and what paying changes
+function planText(n) {
+  if (n.plan === 'paid') return 'Paid plan: every message is kept.';
+  if (n.grace) return 'Free plan. Your history (' + fmt(n.messages || 0) + ' messages) will be trimmed to the newest ' + fmt(n.grace.keep) + ' messages on ' + new Date(n.grace.until).toLocaleDateString() + ' unless you upgrade.' + (n.price ? ' The paid plan (' + n.price + ') keeps every message.' : '');
+  if (!n.limits || !n.limits.messages) return '';
+  var t = 'Free plan: keeps the newest ' + fmt(n.limits.messages) + ' messages.';
+  if (n.trimmed && n.trimmed.messages) t += ' ' + fmt(n.trimmed.messages) + ' older ones were trimmed, so nothing from before ' + new Date(n.trimmed.oldest * 1000).toLocaleDateString() + ' is here.';
+  if (n.price) t += ' The paid plan (' + n.price + ') keeps every message.';
+  return t;
+}
+
+// the plan, once per account (every number shares it): upgrade, or manage what's being paid
+function billingSection(n) {
+  if (!n || !n.price) return null;
+  var paid = n.plan === 'paid';
+  var sec = h('section', { cls: 'section', id: 'billing' });
+  sec.appendChild(h('h2', { text: paid ? 'Paid plan' : 'Free plan' }));
+  sec.appendChild(h('p', { cls: 'muted', text: paid
+    ? 'Every message is kept, on every number.'
+    : 'Each number keeps its newest ' + fmt(n.limits.free || 0) + ' messages. The paid plan, ' + n.price + ', keeps every message.' }));
+  var err = h('p', { cls: 'err' });
+  var b = h('button', { type: 'button', cls: paid ? '' : 'primary', text: paid ? 'Manage billing' : 'Upgrade, ' + n.price });
+  b.onclick = function () {
+    b.disabled = true;
+    post('/pair/billing').then(function (r) { return r.json(); }).then(function (j) {
+      if (j.url) location.href = j.url; else { b.disabled = false; err.textContent = j.error || 'Could not open billing. Try again.'; }
+    }).catch(function () { b.disabled = false; err.textContent = 'Could not open billing. Try again.'; });
+  };
+  sec.appendChild(b); sec.appendChild(err);
+  return sec;
+}
+
 function loadDashboard() { return get('/pair/numbers').then(dashboard); }
 function hold() { busy = true; clearTimeout(refreshTimer); }
 function release() { busy = false; loadDashboard(); }
@@ -374,8 +396,7 @@ function release() { busy = false; loadDashboard(); }
 function card(n) {
   var body = h('div', { cls: 'card-body' });
   var pill, extra = [];
-  if (n.rejected) pill = ['Too big', 'warn'];
-  else if (n.paired && n.running) pill = ['Importing', 'busy'];
+  if (n.paired && n.running) pill = ['Importing', 'busy'];
   else if (n.paired && n.full) pill = ['Full', 'warn'];
   else if (n.paired) pill = ['Linked', 'ok'];
   else pill = ['Not linked', 'warn'];
@@ -420,13 +441,15 @@ function card(n) {
     if (n.limits && n.limits.messages) {
       var used = Math.min(100, Math.round(100 * (n.messages || 0) / n.limits.messages));
       body.appendChild(h('div', { cls: 'meter' }, [h('i', { style: 'width:' + Math.max(1, used) + '%' })]));
-      body.appendChild(h('p', { cls: 'muted', text: n.full ? 'This number reached the size limit, so new messages are no longer added.' : used + '% of the ' + fmt(n.limits.messages) + '-message limit' }));
     }
+    var plan = planText(n);
+    if (plan) body.appendChild(h('p', { cls: 'muted', text: plan }));
+    if (n.full) body.appendChild(h('p', { cls: 'muted', text: 'This number reached the storage limit, so new messages are no longer added.' }));
     act('Rename', rename);
     act('Unlink', function () { confirmIn('Unlink this phone? Its messages stay here.', 'Unlink', function () { return post('/pair/relink' + (n.slot > 1 ? '?n=' + n.slot : '')); }); }, 'danger');
   } else {
     body.appendChild(h('p', { cls: 'muted', text: n.rejected
-      ? 'WhatsApp sent more history than this service takes, so nothing was kept and the phone was unlinked.'
+      ? 'An earlier version turned this history away for its size. That no longer happens: link it again and ' + (n.limits && n.limits.messages ? 'the newest ' + fmt(n.limits.messages) + ' messages are kept.' : 'it will be kept.')
       : 'Link it with a QR code, or with a code you type into WhatsApp on that phone.' }));
     var q = '/?n=' + n.slot + '&link=';
     body.appendChild(h('div', { cls: 'linkbtns' }, [h('a', { cls: 'button', href: q + 'qr', text: 'Scan QR code' }), h('a', { cls: 'button ghost', href: q + 'code', text: 'Use a code' })]));

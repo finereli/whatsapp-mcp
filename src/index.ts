@@ -11,7 +11,8 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { WhatsAppStore } from './whatsapp-do.js';
 import { handleMcp } from './mcp.js';
-import { addNumber, removeNumber } from './numbers.js';
+import { addNumber, applyPlan, removeNumber } from './numbers.js';
+import { ext, paidPlan } from './extension.js';
 import { consentPage, fullPage, loginPage, messagePage, pairPage, waitlistDonePage, waitlistErrorPage } from './pages.js';
 import { limitsOf } from './limits.js';
 import type { FeedbackEnv } from './feedback.js';
@@ -64,13 +65,13 @@ const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
 const WAITLIST_SOURCES = new Set(['landing', 'sign-in', 'retry']);
 
 /**
- * Is every seat taken? The front page asks on each visit, so the answer is kept for 30 seconds per isolate.
- * Signups and deletions in this isolate refresh it straight away.
+ * Is every free seat taken? (Paid accounts don't count against SIGNUP_LIMIT.) The front page asks on each visit, so
+ * the answer is kept for 30 seconds per isolate. Signups and deletions in this isolate refresh it straight away.
  */
 let seatCache: { at: number; taken: number } | null = null;
 async function seatsFull(env: Env, limit: number): Promise<boolean> {
   if (!limit || serverMode(env) !== 'multi') return false;
-  if (!seatCache || Date.now() - seatCache.at > 30_000) seatCache = { at: Date.now(), taken: await seatRegistry(env).count() };
+  if (!seatCache || Date.now() - seatCache.at > 30_000) seatCache = { at: Date.now(), taken: await seatRegistry(env).freeCount() };
   return seatCache.taken >= limit;
 }
 const noteSeats = (taken: number) => { seatCache = { at: Date.now(), taken }; };
@@ -156,16 +157,18 @@ async function proceed(env: Env, pendingId: string, who: Identity, email?: strin
 async function eraseAccount(env: Env, userId: string, dek?: Buffer) {
   const stub = accountStub(env, userId);
   const had = Boolean((await stub.account()).record);
+  // an extension's say first (e.g. stop a paid plan), so if it fails nothing is gone and the person can try again
+  if (had) await ext().beforeErase?.(env, userId);
   // extra numbers first: the list of them lives on the main object, which is erased below. With the person's key,
   // each is unlocked first so it also unlinks on WhatsApp's side; the operator's erase has no key and skips that.
   if (had) for (const n of await stub.numbers().catch(() => [{ slot: 1, label: 'Main' }])) {
     if (n.slot === 1) continue;
     const s = dek ? await unlockedNumber(env, { userId, dek }, n.slot).catch(() => numberStub(env, userId, n.slot)) : numberStub(env, userId, n.slot);
     await s.destroy();
-    if (serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release());
+    if (serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release(false, userId));
   }
   await stub.destroy();
-  if (had && serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release()); // the seat goes back to the pool
+  if (had && serverMode(env) === 'multi') noteSeats(await seatRegistry(env).release(false, userId)); // the seat goes back to the pool
   if (serverMode(env) === 'multi') await seatRegistry(env).forget(userId).catch((e: unknown) => console.error('forget email failed', e));
   let grants = 0; // agents that were connected can't reach a store that no longer exists
   for (let cursor: string | undefined; ; ) {
@@ -195,11 +198,15 @@ const ownerHandler = {
     const contact = xHandle(env.CONTACT_X);
     const signupLimit = signupLimitOf(env);
 
+    // a deployment's own routes (see extension.ts), e.g. buying and managing a paid plan
+    const own = await ext().fetch?.(request, env, ctx);
+    if (own) return own;
+
     // Someone signed in lands on their dashboard. Everyone else gets the front page.
     if (path === '/') {
       const who = await readSession(env, cookieValue(request, SESSION_COOKIE));
       if (!who && request.method === 'GET') bump(env, ctx, 'visit', visitSource(request, url));
-      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : (hosted ? hostedLanding(url.origin, { signupLimit, maxMessages: limitsOf(env).messages, full: await seatsFull(env, signupLimit) }) : landingPage(url.origin, hosted, { signupLimit, maxMessages: limitsOf(env).messages, contact, full: await seatsFull(env, signupLimit) })));
+      return html(who ? pairPage(await mintSession(env, who, PAGE_SECONDS), null, await emailOnFile(env, who)) : (hosted ? hostedLanding(url.origin, { signupLimit, freeMessages: limitsOf(env).free, paidPrice: paidPlan(env)?.price, full: await seatsFull(env, signupLimit) }) : landingPage(url.origin, hosted, { signupLimit, freeMessages: limitsOf(env).free, paidPrice: paidPlan(env)?.price, contact, full: await seatsFull(env, signupLimit) })));
     }
     // The logo, and the plain-text page an assistant reads when someone pastes "set this up for me".
     const asset = (body: BodyInit, type: string) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' } });
@@ -207,12 +214,12 @@ const ownerHandler = {
     if (path === '/favicon-32.png' || path === '/favicon.ico') return asset(FAVICON_32, 'image/png');
     if (path === '/apple-touch-icon.png') return asset(APPLE_TOUCH_ICON, 'image/png');
     if (path === '/og.png') return asset(SOCIAL_CARD, 'image/png');
-    if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit)), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+    if (path === '/llms.txt') return new Response(llmsTxt(url.origin, hosted, await seatsFull(env, signupLimit), limitsOf(env).free, paidPlan(env)?.price), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
     // How to add the endpoint in each assistant: a page for people, the same text for an assistant helping them.
     if (path === '/connect') return html(connectPage(url.origin));
     if (path === '/connect.txt') return new Response(connectText(url.origin), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' } });
-    if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact));
-    if (path === '/tos') return html(tosPage(env.OPERATOR_NAME, hosted, contact));
+    if (path === '/privacy') return html(privacyPage(env.OPERATOR_NAME, hosted, contact, ext().privacy));
+    if (path === '/tos') return html(tosPage(env.OPERATOR_NAME, hosted, contact, ext().terms));
     if (path === '/signout') return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': sessionCookie('', 0) } });
 
     // An MCP client wants in: show who is asking, then send the person to sign in.
@@ -275,6 +282,7 @@ const ownerHandler = {
       const who = await readSession(env, bearer(request));
       if (!who) return json({ error: 'unauthorized' }, 401);
       const main = accountStub(env, who.userId);
+
 
       // a person's numbers: list, add, rename, remove (see "more than one WhatsApp number" in whatsapp-do.ts)
       if (path === '/pair/numbers' && request.method === 'GET') {
@@ -348,7 +356,7 @@ const ownerHandler = {
         return json({ ok: true });
       }
       if (path === '/pair/delete' && request.method === 'POST') {
-        await eraseAccount(env, who.userId, who.dek);
+        try { await eraseAccount(env, who.userId, who.dek); } catch (e: any) { return json({ error: String(e?.message ?? e) }, 502); }
         return json({ ok: true }, 200);
       }
       if (path === '/pair/code' && request.method === 'POST') {
@@ -402,7 +410,7 @@ const ownerHandler = {
     if (path === '/debug') {
       if (!pinOk(request, env)) return new Response('unauthorized', { status: 401 });
       const registry = seatRegistry(env);
-      if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
+      if (url.searchParams.get('u') === 'seats') return json({ taken: await registry.count(), paid: await registry.paidSeats(), free: await registry.freeCount(), limit: signupLimit, waiting: await registry.waiting(), signups: await registry.signups() });
       if (url.searchParams.get('u') === 'signups') return json(await registry.days());
       if (url.searchParams.get('u') === 'stats') return json(await registry.stats(Number(url.searchParams.get('days') ?? 30) || 30));
       if (url.searchParams.get('u') === 'emails') {
@@ -410,6 +418,14 @@ const ownerHandler = {
         return json((await registry.emailsWithUsers()).map((r) => ({ email: r.email, at: r.at, user: r.user, object: env.WA.idFromName(r.user).toString() })));
       }
       if (url.searchParams.get('u') === 'reports') return json(await registry.reports());
+      // lift an account's message limit by hand, or put it back: POST /debug?u=<id>&plan=paid (or free)
+      if (url.searchParams.has('plan') && request.method === 'POST') {
+        const u = url.searchParams.get('u') ?? '';
+        if (!/^[0-9a-f]{32}$/.test(u)) return json({ error: 'u must be an account id' }, 400);
+        const paid = url.searchParams.get('plan') === 'paid';
+        await applyPlan(env, u, paid ? { paid: true, ref: 'operator' } : { paid: false });
+        return json({ plan: paid ? 'paid' : 'free' });
+      }
       // someone who asked by email to be deleted: the same erase as their own "Delete my data", run by the operator
       if (url.searchParams.get('erase') === '1' && request.method === 'POST') {
         const u = url.searchParams.get('u') ?? '';
@@ -468,6 +484,6 @@ export default {
     const registry = seatRegistry(env);
     const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const yesterday = (await registry.days(3)).find((d) => d.day === day) ?? { day, joined: 0, left: 0 };
-    console.log(JSON.stringify({ stats: { taken: await registry.count(), limit: signupLimitOf(env), waiting: await registry.waiting(), signups: await registry.signups(), yesterday } }));
+    console.log(JSON.stringify({ stats: { taken: await registry.count(), paid: await registry.paidSeats(), limit: signupLimitOf(env), waiting: await registry.waiting(), signups: await registry.signups(), yesterday } }));
   },
 };

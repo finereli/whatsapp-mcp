@@ -16,14 +16,17 @@ export class Registry extends DurableObject {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS emails (user TEXT PRIMARY KEY, email TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (issue INTEGER PRIMARY KEY, user TEXT NOT NULL, at INTEGER NOT NULL)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS stats (day TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind, key)) WITHOUT ROWID`);
+    // paid accounts, and how many seats (numbers) each holds: those seats don't count against SIGNUP_LIMIT
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS paid (user TEXT PRIMARY KEY, seats INTEGER NOT NULL) WITHOUT ROWID`);
   }
 
   // ---------- where visitors come from, and how far signups get (counts per day, nothing about anyone) ----------
 
-  /** Add one to today's count of `kind`/`key`: a visit from a site, a step in signing up, an agent app connecting. */
-  bump(kind: string, key: string) {
+  /** Add one (or `by`) to today's count of `kind`/`key`: a visit from a site, a step in signing up, messages trimmed. */
+  bump(kind: string, key: string, by = 1) {
     const day = new Date().toISOString().slice(0, 10);
-    this.ctx.storage.sql.exec(`INSERT INTO stats (day, kind, key, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, kind, key) DO UPDATE SET n = n + 1`, day, kind.slice(0, 20), key.slice(0, 64));
+    const n = Number.isFinite(by) ? Math.max(0, Math.floor(by)) : 1;
+    this.ctx.storage.sql.exec(`INSERT INTO stats (day, kind, key, n) VALUES (?, ?, ?, ?) ON CONFLICT(day, kind, key) DO UPDATE SET n = n + excluded.n`, day, kind.slice(0, 20), key.slice(0, 64), n);
   }
 
   /** The counts for the last `days` days, newest first: { day, visit: {site: n}, step: {...}, agent: {...} }. */
@@ -55,26 +58,65 @@ export class Registry extends DurableObject {
     return n;
   }
 
-  /** Take a seat. `limit` 0 means no cap, but the seat is still counted. */
-  claim(limit: number): { ok: boolean; count: number; signups: number } {
+  /** Seats held by paid accounts. */
+  paidSeats(): number {
+    return this.ctx.storage.sql.exec<{ n: number }>(`SELECT COALESCE(SUM(seats), 0) AS n FROM paid`).toArray()[0].n;
+  }
+
+  /** Seats that count against SIGNUP_LIMIT: every seat but the paid ones. */
+  freeCount(): number {
+    return Math.max(0, this.count() - this.paidSeats());
+  }
+
+  /** Is this account paid? */
+  isPaid(user: string): boolean {
+    return this.ctx.storage.sql.exec(`SELECT 1 FROM paid WHERE user = ?`, user).toArray().length > 0;
+  }
+
+  /**
+   * An account started or stopped paying. `seats` is how many numbers it holds (0 when it stops). Written only on a
+   * change. Returns the seats that now count against the limit.
+   */
+  setPaid(user: string, seats: number): number {
+    const sql = this.ctx.storage.sql;
+    const old = sql.exec<{ seats: number }>(`SELECT seats FROM paid WHERE user = ?`, user).toArray()[0]?.seats ?? 0;
+    if (seats > 0 && seats !== old) sql.exec(`INSERT OR REPLACE INTO paid (user, seats) VALUES (?, ?)`, user, seats);
+    else if (seats <= 0 && old) sql.exec(`DELETE FROM paid WHERE user = ?`, user);
+    return this.freeCount();
+  }
+
+  /**
+   * Take a seat. `limit` 0 means no cap, but the seat is still counted. Only free seats count against the limit;
+   * a paid account (`user`) always gets one, and it is counted as paid. `count` is the free seats taken after.
+   */
+  claim(limit: number, user?: string): { ok: boolean; count: number; signups: number } {
     const n = this.count();
-    if (limit > 0 && n >= limit) return { ok: false, count: n, signups: this.signups() };
+    const paid = user ? this.isPaid(user) : false;
+    if (!paid && limit > 0 && this.freeCount() >= limit) return { ok: false, count: this.freeCount(), signups: this.signups() };
     const signups = this.signups() + 1;
     this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO seats (k, n) VALUES ('taken', ?)`, n + 1);
     this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO seats (k, n) VALUES ('signups', ?)`, signups);
+    if (paid) this.ctx.storage.sql.exec(`UPDATE paid SET seats = seats + 1 WHERE user = ?`, user);
     this.tally('joined', 1);
-    return { ok: true, count: n + 1, signups };
+    return { ok: true, count: this.freeCount(), signups };
   }
 
-  /** Give a seat back. `undo` is a claim that didn't end in an account, so it shouldn't count as a signup or a leave. */
-  release(undo = false): number {
+  /**
+   * Give a seat back. `undo` is a claim that didn't end in an account, so it shouldn't count as a signup or a leave.
+   * `user`: the account whose seat it was, so a paid one's seat comes off its paid count. Returns the free seats taken.
+   */
+  release(undo = false, user?: string): number {
     const n = Math.max(0, this.count() - 1);
     this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO seats (k, n) VALUES ('taken', ?)`, n);
+    if (user && this.isPaid(user)) {
+      this.ctx.storage.sql.exec(`UPDATE paid SET seats = seats - 1 WHERE user = ?`, user);
+      this.ctx.storage.sql.exec(`DELETE FROM paid WHERE user = ? AND seats <= 0`, user);
+    }
     if (undo) {
       this.tally('joined', -1);
       this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO seats (k, n) VALUES ('signups', ?)`, Math.max(0, this.signups() - 1));
     } else this.tally('left', 1);
-    return n;
+    return this.freeCount();
   }
 
   private tally(col: 'joined' | 'left', by: number) {

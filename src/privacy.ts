@@ -6,8 +6,9 @@ import { esc, page, xLink } from './ui.js';
 
 const REPO = 'https://github.com/finereli/whatsapp-mcp';
 
-export function privacyPage(operator?: string, hosted = false, contact?: string) {
-  return page('Privacy policy', hosted ? hostedPolicy(operator, contact) : ownPolicy(operator, contact));
+/** `extra`: paragraphs (HTML) a deployment's extension adds to the hosted policy, e.g. about payments. */
+export function privacyPage(operator?: string, hosted = false, contact?: string, extra = '') {
+  return page('Privacy policy', hosted ? hostedPolicy(operator, contact, extra) : ownPolicy(operator, contact));
 }
 
 /** Both versions say the same thing about encryption, because it is the same code. */
@@ -53,10 +54,10 @@ ${encryption(false)}
 <p><a href="/">Back</a></p>`;
 }
 
-function hostedPolicy(operator?: string, contact?: string) {
+function hostedPolicy(operator?: string, contact?: string, extra = '') {
   return `
 <h1>Privacy policy</h1>
-<p class="muted">Last updated December 2, 2026</p>
+<p class="muted">Last updated December 21, 2026</p>
 
 <p>Short version: this service stores your WhatsApp messages encrypted, and shows them only to you and the AI agents you connect. Nothing is sold, shared or used for advertising. The operator could technically read them and does not.</p>
 
@@ -68,9 +69,9 @@ function hostedPolicy(operator?: string, contact?: string) {
 <p><strong>Your account.</strong> You sign in with Google through a login service. This service keeps your email address and an anonymous id made from your Google account id. Your email is stored apart from your messages and can't be used to read them. I may email you about outages, changes to the service or these terms, problems with your account, other things I make that you may find useful, or to ask how you use it. I won't sell it or share it. Your messages, names and WhatsApp keys stay encrypted, as described below.</p>
 <p><strong>The waitlist.</strong> If the service is full and you join the waitlist, it keeps the email you give and when you gave it. The operator uses it to tell you when a spot opens, and may write to you about other ways to get access, such as paid spots. It is not tied to your messages or account. It is deleted when you sign up, and whenever you ask.</p>
 <p><strong>Names.</strong> Your AI agent can save a name for a phone number, for example after finding it in your contacts. The service stores the name and number the agent gives it, next to your messages. It never connects to a contacts service itself.</p>
-
+${extra}
 <h2>What it keeps</h2>
-<p>Message text, chat and contact names, names you or your agent saved for phone numbers, and the WhatsApp session credentials. They are stored in a database at Cloudflare, one per user, kept apart from everyone else's. If a history is larger than the service takes, it is not kept: what arrived is deleted when the limit is reached and your phone is unlinked.</p>
+<p>Message text, chat and contact names, names you or your agent saved for phone numbers, and the WhatsApp session credentials. They are stored in a database at Cloudflare, one per user, kept apart from everyone else's. On the free plan only your newest messages are kept: when there are more, the oldest are deleted, both when you link and as new ones arrive. A paid account keeps every message.</p>
 <p><strong>Photos, voice notes and documents</strong> are not kept as files. The service keeps, encrypted with each message, what it needs to fetch the file from WhatsApp, and fetches it only when your agent asks, passing it to the agent without storing it. When your agent asks for a voice note to be transcribed, the audio goes to a speech model that Cloudflare runs (Workers AI), the same company that hosts the service, and the transcript is kept, encrypted, with the message.</p>
 ${encryption(true)}
 

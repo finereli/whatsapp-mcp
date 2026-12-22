@@ -40,7 +40,9 @@ export interface AuthEnv {
   /** The operator's X handle, shown where people are told to get in touch. */
   CONTACT_X?: string;
   /** Per-account caps for many-user mode (see limits.ts). 0 means no cap. */
-  MAX_MESSAGES?: string;
+  /** Messages a free account keeps, newest first; older ones are trimmed. Default 25000. */
+  FREE_MESSAGES?: string;
+  /** Storage at which an account (paid included) stops adding messages. Default 300. */
   MAX_DB_MB?: string;
   /** IANA zone for the single user's timestamps. Defaults to the zone of the browser that first signed in. */
   TIMEZONE?: string;

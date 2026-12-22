@@ -1,4 +1,6 @@
 /** The MCP surface: tools over the message store. Each read tops up from WhatsApp first if the store is stale. */
+import { limitNoticeText, planLine } from './limits.js';
+import { ext, paidPlan } from './extension.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
@@ -59,7 +61,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
   const multi = numbers.length > 1;
   let firstCallSeen = false;
   const account = (main as { id?: { toString(): string } }).id?.toString() ?? '';
-  const NUMBER_TOOLS_SKIP = new Set(['send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
+  const NUMBER_TOOLS_SKIP = new Set([...(ext().accountTools ?? []), 'send_feedback', 'whatsapp_numbers', 'add_whatsapp_number', 'link_whatsapp_number', 'rename_whatsapp_number', 'unlink_whatsapp_number', 'remove_whatsapp_number']);
   const pickNumber = (v?: string | number) => {
     if (v === undefined || v === '') return 1;
     const s = String(v).trim().toLowerCase();
@@ -78,6 +80,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         `Photos, voice notes, videos, documents and stickers show as labels with a media id; get_media fetches the file` +
         `${canTranscribe ? ' and transcribe_audio turns voice notes into text' : ''}. ${NAME_HINT}` +
         (multi ? ` This user has ${numbers.length} WhatsApp numbers (${numbers.map((n) => n.label).join(', ')}). Pass \`number\` to any tool to pick one; without it, tools use ${numbers[0].label}. whatsapp_numbers lists them.` : '') +
+        (paidPlan(env) ? ` The free plan keeps each number's newest messages and a paid plan (${paidPlan(env)!.price}) keeps everything; if the owner hits that limit or asks about paying: ${paidPlan(env)!.hint}` : '') +
         (isSingleUser(env) ? '' : ` The user can link up to ${MAX_NUMBERS} WhatsApp numbers: whatsapp_numbers lists them, and add_whatsapp_number and link_whatsapp_number link another.`),
       maxToolInputElements: 10_000,
     },
@@ -98,6 +101,8 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
           slot = s;
           wa = s === 1 ? main : await unlockedNumber(env, who, s);
         }
+        // an extension's moment before each call, e.g. to take a payment its webhook hasn't reported, before a pull could trim
+        await ext().beforeToolCall?.(env, userId).catch(() => {});
         const r = await handler(...args); ok = !r?.isError;
         if (ok && !firstCallSeen && !NUMBER_TOOLS_SKIP.has(name)) { // the first real use of a number, for stats; never in the way
           firstCallSeen = true;
@@ -131,6 +136,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       // broken encryption sessions lose messages silently, so say it on every read until a pull comes through clean
       const u = await wa.undecryptable().catch(() => null); // an object still on the previous code has no undecryptable
       if (u) notice += `(${UNDECRYPTABLE(u.n)})\n\n`;
+      // trimming, or a grace period ending: news the owner may want to act on, so the agent hears it unasked
+      const lim = await wa.limitNotice().catch(() => null); // an object still on the previous code has no limitNotice
+      if (lim) notice += `${limitNoticeText(lim, paidPlan(env))}\n\n`;
       return notice + (r?.running ? `(${RUNNING_NOTE(r.added)} What follows may be missing the newest messages.)\n\n` : '');
     } catch (e: any) {
       return notice + `(could not refresh from WhatsApp: ${e?.message}; showing stored messages)\n\n`;
@@ -208,11 +216,15 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
         if (!m.length) return text(note + `No chat matches "${chat}". ${NAME_HINT}`);
         chatJid = m[0].jid;
       }
-      const { hits } = await wa.search({ queries: qs, chat: chatJid, since: epoch(since), until: epoch(until), limit });
+      const r = await wa.search({ queries: qs, chat: chatJid, since: epoch(since), until: epoch(until), limit });
+      const { hits } = r;
       const lines = (rows: typeof hits[number]) => rows.map((r) => `[${when(r.ts)}] ${r.chat_name} | ${r.sender}: ${clip(r.body)}${mediaTag(r, r.chat)}`).join('\n');
       const none = `No matches. If you were looking for something a particular person said, they may be saved only as a number. ${NAME_HINT}`;
-      if (qs.length === 1) return text(note + (hits[0].length ? lines(hits[0]) : none));
-      return text(note + qs.map((q, i) => `## ${q} (${hits[i].length} match${hits[i].length === 1 ? '' : 'es'})\n${hits[i].length ? lines(hits[i]) : 'No matches.'}`).join('\n\n'));
+      // a free account that was trimmed: older matches aren't missing by accident, and the agent should say why
+      const { keptFrom, price, hint } = r as { keptFrom?: number | null; price?: string | null; hint?: string | null };
+      const trimmed = keptFrom ? `\n\nThis number is on the free plan, which keeps only its newest messages: nothing from before ${new Date(keptFrom * 1000).toISOString().slice(0, 10)} is stored, so older matches can't be found here.${price ? ` The paid plan (${price}) keeps every message. ${hint ?? ''}`.trimEnd() : ''}` : '';
+      if (qs.length === 1) return text(note + (hits[0].length ? lines(hits[0]) : none) + trimmed);
+      return text(note + qs.map((q, i) => `## ${q} (${hits[i].length} match${hits[i].length === 1 ? '' : 'es'})\n${hits[i].length ? lines(hits[i]) : 'No matches.'}`).join('\n\n') + trimmed);
     },
   );
 
@@ -425,6 +437,9 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     },
   );
 
+  // a deployment's own tools (see extension.ts), e.g. buying a paid plan
+  ext().tools?.(server, { env, origin, userId, main, when, text });
+
   server.registerTool(
     'link_status',
     {
@@ -435,15 +450,18 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
     async () => {
       const i = await wa.linkInfo();
       const dm = i.contact ? ` The operator is @${i.contact} on X.` : '';
-      if (i.rejected) {
-        return text(`Not linked. This history was larger than the service takes (${i.rejected.messages.toLocaleString()} messages; the limit is ${i.limits.messages ? `${i.limits.messages.toLocaleString()} messages` : `${i.limits.mb} MB`}), so it was not kept and the phone was unlinked. Nothing is stored.${dm}`);
+      const plan = planLine(i, i.messages ?? 0);
+      if (i.rejected && !i.paired) {
+        // turned away by an earlier version, before free accounts kept their newest messages instead
+        return text(`Not linked. An earlier version of this service turned this history away for size (${i.rejected.messages.toLocaleString()} messages) and unlinked the phone. That no longer happens: link again at ${origin}/setup and ${i.limits.messages ? `the newest ${i.limits.messages.toLocaleString()} messages are kept` : 'it will be kept'}.${plan ? ` ${plan}` : ''}`);
       }
       if (!i.paired) return text(`Not linked. The owner needs to scan a QR code at ${origin}/setup.${i.messages ? ` The ${i.messages} messages already stored are kept.` : ''}`);
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
       const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${FAILURE_HINT}` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
       const broken = i.undecryptable ? ` ${UNDECRYPTABLE(i.undecryptable.n)}` : '';
-      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${unnamed}${broken} ${i.full ? ` This account has reached the size limit, so new messages are no longer being added.${dm}` : ''} To link a different phone or fix a broken session, call relink.`);
+      const full = i.full ? ` This account has reached the storage limit (${i.limits.mb} MB), so new messages are no longer being added.${dm}` : '';
+      return text(`Linked. Last pull ${last}.${failure} Stored: ${i.messages} messages across ${i.chats} chats.${plan ? ` ${plan}` : ''}${unnamed}${broken}${full} To link a different phone or fix a broken session, call relink.`);
     },
   );
 
