@@ -1,6 +1,13 @@
 /** The pages a person sees while signing in and linking their phone. */
 import { esc, page } from './ui.js';
 import type { DashboardBox, Pair } from './extension.js';
+import { homeTabs } from './connect-page.js';
+import { claudeMark, geminiMark, grokMark, openaiMark } from './fleet.js';
+
+/** The landing page's install box, for the dashboard: the same tabs, logos and copy rows (pwa-kit connect.ts). */
+const ORIGIN = 'https://origin.invalid'; // the page puts its own origin in, so one render serves every host
+const MARKS: Record<string, string> = { Claude: claudeMark(15), ChatGPT: openaiMark(15), Grok: grokMark(15), Gemini: geminiMark(15) };
+const INSTALL = homeTabs(ORIGIN).map((t) => ({ ...t, mark: MARKS[t.tab] ?? '' }));
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
@@ -104,7 +111,19 @@ const pairCss = `
 .how-agent p { margin: 6px 0 0; }
 .quiet a + a, .quiet button + a { margin-left: 4px; }
 .sechead { margin: 34px 0 10px; }
-.sechead:first-of-type { margin-top: 8px; }
+.install { display: grid; gap: 10px; padding-top: 4px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 6px 0 0; }
+.tab { display: inline-flex; align-items: center; gap: 5px; font: 650 .88rem/1 ui-sans-serif, system-ui, sans-serif; padding: 8px 10px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--soft); border-color: var(--rule); color: var(--ink); }
+.tab .mark { flex: none; } .tab .mark.gemini { color: #3186ff; } .tab .mark:not(.claude) { color: var(--ink); } .tab .mark.claude { color: #d97757; }
+.install .tabhow { font-size: .92rem; color: var(--muted); margin: 0; }
+.install .links { display: flex; gap: 18px; flex-wrap: wrap; }
+.card .hint { margin: 2px 0 4px; }
+.copyrow { display: flex; gap: 8px; align-items: stretch; }
+.copyrow code { flex: 1; display: block; padding: 10px 11px; border-radius: 10px; font-size: .82rem; white-space: normal; overflow-wrap: anywhere; background: var(--code); }
+.copyrow .copy { flex: none; font: 650 .88rem/1 ui-sans-serif, system-ui, sans-serif; padding: 0 14px; border-radius: 10px; border: 0; background: var(--action); color: var(--action-ink); cursor: pointer; min-height: 40px; }
+.install .more { font-size: .92rem; }
+.card-body > button.ghost.wide { margin-top: 2px; }
 .card.highlight { border: 1.5px solid var(--action); box-shadow: 0 10px 28px -18px color-mix(in srgb, var(--action) 60%, transparent); }
 .card-body .button.wide { display: block; width: 100%; text-align: center; padding: 15px 20px; font-size: 1.02rem; }
 .card-body .err:empty { display: none; }
@@ -112,7 +131,6 @@ const pairCss = `
 .card .lines p:first-child { color: var(--ink); }
 .card .agent { padding: 12px 0; min-height: 44px; }
 .card .agent + .agent { border-top: 1px solid var(--rule); }
-.card .how-agent summary { margin: 0; }
 .card .agent button.text { color: var(--muted); font-size: .92rem; }
 .ext { font-size: .85em; opacity: .7; margin-left: 4px; }
 .pair { display: grid; gap: 8px; margin-top: 12px; padding: 22px 22px 20px; border-radius: 18px; background: var(--action); color: var(--action-ink); text-decoration: none; transition: transform .15s, box-shadow .15s; }
@@ -136,7 +154,7 @@ export function pairPage(token: string, req: string | null, extra: { email?: str
   const js = (v: unknown) => JSON.stringify(v ?? null).replace(/</g, '\\u003c');
   return page('WhatsApp MCP', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
-    script: `var T = ${js(token)}, REQ = ${js(req)}, EMAIL = ${js(extra.email)}, PAIRS = ${js(pairs)}, BOX = ${js(extra.box)};\n${PAIR_JS}`,
+    script: `var T = ${js(token)}, REQ = ${js(req)}, EMAIL = ${js(extra.email)}, PAIRS = ${js(pairs)}, BOX = ${js(extra.box)}, INSTALL = ${js(INSTALL)};\n${PAIR_JS}`,
   });
 }
 
@@ -309,21 +327,19 @@ function dashboard(r) {
   if (busy) return;
   app.textContent = '';
   app.appendChild(h('h1', { text: 'WhatsApp MCP' }));
-  // three groups, each of cards: the numbers, a deployment's own card (its plan, say), and the agents
-  app.appendChild(h('h2', { cls: 'sechead', text: r.numbers.length > 1 ? 'Your numbers' : 'Your number' }));
+  // three groups of cards: the numbers, a deployment's own card (its plan, say), and the agents
   var cards = h('div', { cls: 'cards' });
   r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
   app.appendChild(cards);
   if (r.max > 1 && r.numbers.length < r.max) app.appendChild(addButton());
-  if (r.max > 1) app.appendChild(h('p', { cls: 'muted hint', text: 'Your agent can do all of this too. Ask it to add, link, rename or remove a number.' }));
   if ('box' in r) BOX = r.box;
   var box = boxSection(BOX);
   if (box) app.appendChild(box);
-  app.appendChild(agentsSection());
+  app.appendChild(agentsSection(r.max > 1));
   var email = h('section', { cls: 'section', id: 'emailbox' }); app.appendChild(email); showEmail();
   var pairs = h('section', { cls: 'section', id: 'pairsbox' }); app.appendChild(pairs); showPairs();
   app.appendChild(h('div', { cls: 'quiet' }, [h('div', { cls: 'row', id: 'relinkRow' }, [
-    h('button', { cls: 'text', id: 'erase', type: 'button', text: 'Delete everything' }), h('a', { href: '/signout', text: 'Sign out' })])]));
+    h('button', { cls: 'text danger', id: 'erase', type: 'button', text: 'Delete everything' }), h('a', { href: '/signout', text: 'Sign out' })])]));
   wireErase();
   clearTimeout(refreshTimer);
   var importing = r.numbers.some(function (n) { return n.running; });
@@ -463,23 +479,45 @@ function addButton() {
 
 // The page rebuilds every few seconds while a number imports. The agents list keeps what it last showed and asks the
 // server again only every 30 seconds (or right after a disconnect), so it doesn't flash "Loading..." each time.
-var agentsSeen = null, agentsAt = 0, howOpen = false;
-function agentsSection() {
-  var sec = h('section', { cls: 'section', 'aria-labelledby': 'agentsh' }, [h('h2', { cls: 'sechead', id: 'agentsh', text: 'Your agents' })]);
-  var list = h('div', { cls: 'list' }, [h('p', { cls: 'muted', text: 'Loading...' })]);
+var agentsSeen = null, agentsAt = 0, installOpen = false, installTab = 0;
+function copyRow(value) {
+  var b = h('button', { type: 'button', cls: 'copy', text: 'Copy' });
+  b.onclick = function () {
+    function said(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy'; }, 1800); }
+    if (navigator.clipboard) navigator.clipboard.writeText(value).then(function () { said('Copied'); }, function () { said('Select it'); });
+    else said('Select it');
+  };
+  return h('div', { cls: 'copyrow' }, [h('code', { text: value }), b]);
+}
+// how to connect one, as on the landing page: a tab per assistant, its steps, the address to paste, and a link to more
+function installBox() {
+  var box = h('div', { cls: 'install' });
+  var tabs = h('div', { cls: 'tabs', role: 'tablist' }), panel = h('div', { cls: 'install' });
+  function show(i) {
+    installTab = i;
+    Array.prototype.forEach.call(tabs.children, function (b, j) { b.setAttribute('aria-selected', String(i === j)); });
+    var t = INSTALL[i], code = t.code.split(${JSON.stringify('https://origin.invalid')}).join(location.origin);
+    panel.textContent = '';
+    panel.appendChild(h('p', { cls: 'tabhow', text: t.how }));
+    panel.appendChild(copyRow(code));
+    panel.appendChild(h('div', { cls: 'links' }, [t.more ? h('a', { href: t.more.href, text: t.more.label }) : null, h('a', { href: '/connect', text: 'Other apps' })]));
+  }
+  INSTALL.forEach(function (t, i) {
+    var b = h('button', { type: 'button', cls: 'tab', role: 'tab' });
+    b.innerHTML = t.mark; // the server's own logos, never anything a person typed
+    b.appendChild(document.createTextNode(t.tab));
+    b.onclick = function () { show(i); };
+    tabs.appendChild(b);
+  });
+  if (INSTALL.length) { box.appendChild(tabs); box.appendChild(panel); show(Math.min(installTab, INSTALL.length - 1)); }
+  else box.appendChild(copyRow(location.origin + '/mcp'));
+  return box;
+}
+function agentsSection(many) {
+  var sec = h('section', { cls: 'section', 'aria-label': 'Agents' });
+  var list = h('div', {}, [h('p', { cls: 'muted', text: 'Loading...' })]);
   var pill = h('span', { cls: 'pill busy', text: '...' });
-  var body = h('div', { cls: 'card-body' }, [h('div', { cls: 'card-head' }, [h('div', { cls: 'label', text: 'Connected apps' }), pill])]);
-  var url = location.origin + '/mcp', cmd = 'claude mcp add --transport http whatsapp ' + url;
-  var how = h('details', { cls: 'how-agent' }, [
-    h('summary', { text: 'Connect another agent' }),
-    h('p', { text: 'In Claude, ChatGPT or Grok, add this address as a connector, then sign in:' }),
-    h('div', { cls: 'cmd' }, [h('code', { text: url }), copyButton('Copy', url)]),
-    h('p', { text: 'In Claude Code, run this, then type /mcp and sign in:' }),
-    h('div', { cls: 'cmd' }, [h('code', { text: cmd }), copyButton('Copy', cmd)]),
-    h('p', {}, [h('a', { href: '/connect', text: 'Steps for ChatGPT, Claude, Codex, Grok and others' })]),
-  ]);
-  how.open = howOpen; how.ontoggle = function () { howOpen = how.open; };
-  body.appendChild(list); body.appendChild(how);
+  var body = h('div', { cls: 'card-body' }, [h('div', { cls: 'card-head' }, [h('div', { cls: 'label', text: 'Agents' }), pill]), list]);
   sec.appendChild(h('article', { cls: 'card' }, [body]));
   if (agentsSeen) fill(agentsSeen);
   if (!agentsSeen || Date.now() - agentsAt > 30000) get('/pair/agents').then(function (r) { agentsSeen = r; agentsAt = Date.now(); fill(r); }).catch(function () { if (!agentsSeen) list.textContent = ''; });
@@ -490,14 +528,9 @@ function agentsSection() {
     pill.className = 'pill ' + (n ? 'ok' : 'warn'); pill.textContent = n ? n + ' connected' : 'None yet';
     if (!n) {
       list.appendChild(h('p', { cls: 'muted', text: 'No agent is connected yet.' }));
-      // An app that says it's connected but never shows up here was usually added somewhere that doesn't sign in.
-      list.appendChild(h('p', { cls: 'muted' }, [
-        'Apps show up here once you sign in from them. If yours says it\\'s connected and it isn\\'t listed, it was probably added somewhere that never asks you to sign in, such as the ChatGPT desktop app\\'s MCP servers settings. ',
-        h('a', { href: '/connect', text: 'Steps for each app' }), '.']));
-      how.open = true; how.querySelector('summary').textContent = 'Connect an agent';
+      list.appendChild(installBox());
       return;
     }
-    var box = h('div', {});
     r.agents.forEach(function (a) {
       var row = h('div', { cls: 'agent' }, [h('span', {}, [h('span', { cls: 'aname', text: a.name }), h('span', { cls: 'muted', text: ' connected ' + new Date(a.since * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) })])]);
       var d = h('button', { type: 'button', cls: 'text', text: 'Disconnect' });
@@ -507,9 +540,14 @@ function agentsSection() {
           h('button', { type: 'button', cls: 'text danger', text: 'Disconnect', on: function () { this.disabled = true; post('/pair/agents/disconnect', { id: a.id }).then(function () { agentsSeen = null; release(); }); } }),
           h('button', { type: 'button', cls: 'text', text: 'Cancel', on: release })]));
       };
-      row.appendChild(d); box.appendChild(row);
+      row.appendChild(d); list.appendChild(row);
     });
-    list.appendChild(box);
+    if (many) list.appendChild(h('p', { cls: 'muted hint', text: 'Your agents can do everything on this page too: ask one to add, link, rename or remove a number.' }));
+    var slot = h('div', {});
+    var more = h('button', { type: 'button', cls: 'button ghost wide', text: installOpen ? 'Hide the steps' : 'Connect another agent' });
+    more.onclick = function () { installOpen = !installOpen; fill(r); };
+    list.appendChild(more);
+    if (installOpen) { slot.appendChild(installBox()); list.appendChild(slot); }
   }
 }
 
@@ -530,7 +568,8 @@ function showPairs() {
 
 function showEmail() {
   var box = el('emailbox');
-  if (EMAIL === null) { box.remove(); return; }
+  // an address on file needs no section; only a missing one asks for something
+  if (EMAIL === null || EMAIL) { box.remove(); return; }
   if (EMAIL) {
     box.innerHTML = '<h2>Updates</h2><p class="muted">You&#39;ll get emails at <strong id="addr"></strong> about outages, changes to the service and its terms, and other things I make.</p>';
     el('addr').textContent = EMAIL;
