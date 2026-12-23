@@ -7,7 +7,8 @@ import { claudeMark, geminiMark, grokMark, openaiMark } from './fleet.js';
 /** The landing page's install box, for the dashboard: the same tabs, logos and copy rows (pwa-kit connect.ts). */
 const ORIGIN = 'https://origin.invalid'; // the page puts its own origin in, so one render serves every host
 const MARKS: Record<string, string> = { Claude: claudeMark(15), ChatGPT: openaiMark(15), Grok: grokMark(15), Gemini: geminiMark(15) };
-const INSTALL = homeTabs(ORIGIN).map((t) => ({ ...t, mark: MARKS[t.tab] ?? '' }));
+// built per page, not at load: a deployment sets its own sign-in wording (extension.ts connectSignIn) after this module loads
+const installTabsFor = () => homeTabs(ORIGIN).map((t) => ({ ...t, mark: MARKS[t.tab] ?? '' }));
 
 export function messagePage(title: string, text: string, status?: { href: string; label: string }) {
   return page(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>${status ? `<a class="button" href="${esc(status.href)}">${esc(status.label)}</a>` : ''}`);
@@ -111,16 +112,22 @@ const pairCss = `
 .how-agent p { margin: 6px 0 0; }
 .quiet a + a, .quiet button + a { margin-left: 4px; }
 .sechead { margin: 34px 0 10px; }
-.install { display: grid; gap: 10px; padding-top: 4px; }
-.tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 6px 0 0; }
-.tab { display: inline-flex; align-items: center; gap: 5px; font: 650 .88rem/1 ui-sans-serif, system-ui, sans-serif; padding: 8px 10px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; }
-.tab[aria-selected="true"] { background: var(--soft); border-color: var(--rule); color: var(--ink); }
+/* how to connect an agent: an inset panel in the agents card, tabs as one segmented control, the address in its own row */
+.install { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--rule); border-radius: 14px; background: var(--soft); }
+.install .install { padding: 0; border: 0; background: none; gap: 10px; }
+.tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--fog); border: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 1 1 auto; justify-content: center; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font: 650 .85rem/1 ui-sans-serif, system-ui, sans-serif; padding: 9px 7px; border-radius: 9px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+@media (max-width: 440px) { .install { padding: 12px; } .tab { font-size: .78rem; gap: 4px; padding: 9px 5px; } .tab .mark { width: 13px; height: 13px; } }
+.agentlist { display: grid; gap: 12px; }
+.tab[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
 .tab .mark { flex: none; } .tab .mark.gemini { color: #3186ff; } .tab .mark:not(.claude) { color: var(--ink); } .tab .mark.claude { color: #d97757; }
-.install .tabhow { font-size: .92rem; color: var(--muted); margin: 0; }
-.install .links { display: flex; gap: 18px; flex-wrap: wrap; }
+.install .tabhow { font-size: .95rem; color: var(--ink); margin: 0; }
+.install .links { display: flex; gap: 18px; flex-wrap: wrap; font-size: .92rem; }
+.install .links a { color: var(--action); }
 .card .hint { margin: 2px 0 4px; }
 .copyrow { display: flex; gap: 8px; align-items: stretch; }
-.copyrow code { flex: 1; display: block; padding: 10px 11px; border-radius: 10px; font-size: .82rem; white-space: normal; overflow-wrap: anywhere; background: var(--code); }
+.copyrow code { flex: 1; min-width: 0; display: block; padding: 11px 12px; border-radius: 10px; font-size: .82rem; white-space: nowrap; overflow-x: auto; scrollbar-width: none; background: var(--card); border: 1px solid var(--rule); }
 .copyrow .copy { flex: none; font: 650 .88rem/1 ui-sans-serif, system-ui, sans-serif; padding: 0 14px; border-radius: 10px; border: 0; background: var(--action); color: var(--action-ink); cursor: pointer; min-height: 40px; }
 .install .more { font-size: .92rem; }
 .card-body > button.ghost.wide { margin-top: 2px; }
@@ -154,7 +161,7 @@ export function pairPage(token: string, req: string | null, extra: { email?: str
   const js = (v: unknown) => JSON.stringify(v ?? null).replace(/</g, '\\u003c');
   return page('WhatsApp MCP', `<div id="app" aria-live="polite"></div>`, {
     css: pairCss,
-    script: `var T = ${js(token)}, REQ = ${js(req)}, EMAIL = ${js(extra.email)}, PAIRS = ${js(pairs)}, BOX = ${js(extra.box)}, INSTALL = ${js(INSTALL)};\n${PAIR_JS}`,
+    script: `var T = ${js(token)}, REQ = ${js(req)}, EMAIL = ${js(extra.email)}, PAIRS = ${js(pairs)}, BOX = ${js(extra.box)}, INSTALL = ${js(installTabsFor())};\n${PAIR_JS}`,
   });
 }
 
@@ -515,7 +522,7 @@ function installBox() {
 }
 function agentsSection(many) {
   var sec = h('section', { cls: 'section', 'aria-label': 'Agents' });
-  var list = h('div', {}, [h('p', { cls: 'muted', text: 'Loading...' })]);
+  var list = h('div', { cls: 'agentlist' }, [h('p', { cls: 'muted', text: 'Loading...' })]);
   var pill = h('span', { cls: 'pill busy', text: '...' });
   var body = h('div', { cls: 'card-body' }, [h('div', { cls: 'card-head' }, [h('div', { cls: 'label', text: 'Agents' }), pill]), list]);
   sec.appendChild(h('article', { cls: 'card' }, [body]));
