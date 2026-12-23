@@ -103,6 +103,18 @@ const pairCss = `
 .how-agent summary { cursor: pointer; font-weight: 600; color: var(--action); margin: 4px 0 10px; }
 .how-agent p { margin: 6px 0 0; }
 .quiet a + a, .quiet button + a { margin-left: 4px; }
+.sechead { margin: 34px 0 10px; }
+.sechead:first-of-type { margin-top: 8px; }
+.card.highlight { border: 1.5px solid var(--action); box-shadow: 0 10px 28px -18px color-mix(in srgb, var(--action) 60%, transparent); }
+.card-body .button.wide { display: block; width: 100%; text-align: center; padding: 15px 20px; font-size: 1.02rem; }
+.card-body .err:empty { display: none; }
+.card .lines { display: grid; gap: 6px; }
+.card .lines p:first-child { color: var(--ink); }
+.card .agent { padding: 12px 0; min-height: 44px; }
+.card .agent + .agent { border-top: 1px solid var(--rule); }
+.card .how-agent summary { margin: 0; }
+.card .agent button.text { color: var(--muted); font-size: .92rem; }
+.ext { font-size: .85em; opacity: .7; margin-left: 4px; }
 .pair { display: grid; gap: 8px; margin-top: 12px; padding: 22px 22px 20px; border-radius: 18px; background: var(--action); color: var(--action-ink); text-decoration: none; transition: transform .15s, box-shadow .15s; }
 .pair:hover { transform: translateY(-2px); box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--action) 70%, transparent); }
 .pair .eyebrow { font-size: .78rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
@@ -297,13 +309,16 @@ function dashboard(r) {
   if (busy) return;
   app.textContent = '';
   app.appendChild(h('h1', { text: 'WhatsApp MCP' }));
+  // three groups, each of cards: the numbers, a deployment's own card (its plan, say), and the agents
+  app.appendChild(h('h2', { cls: 'sechead', text: r.numbers.length > 1 ? 'Your numbers' : 'Your number' }));
   var cards = h('div', { cls: 'cards' });
   r.numbers.forEach(function (n) { cards.appendChild(card(n)); });
   app.appendChild(cards);
-  var box = boxSection(BOX);
-  if (box) app.appendChild(box);
   if (r.max > 1 && r.numbers.length < r.max) app.appendChild(addButton());
   if (r.max > 1) app.appendChild(h('p', { cls: 'muted hint', text: 'Your agent can do all of this too. Ask it to add, link, rename or remove a number.' }));
+  if ('box' in r) BOX = r.box;
+  var box = boxSection(BOX);
+  if (box) app.appendChild(box);
   app.appendChild(agentsSection());
   var email = h('section', { cls: 'section', id: 'emailbox' }); app.appendChild(email); showEmail();
   var pairs = h('section', { cls: 'section', id: 'pairsbox' }); app.appendChild(pairs); showPairs();
@@ -314,22 +329,40 @@ function dashboard(r) {
   var importing = r.numbers.some(function (n) { return n.running; });
   refreshTimer = setTimeout(loadDashboard, importing ? 3000 : 30000);
 }
-// a deployment's own box (extension.ts), e.g. its plan: a title, a line, and maybe a button that POSTs and follows { url }
+// a deployment's own card (extension.ts DashboardBox), e.g. its plan: a pill, a few lines, a big button, actions below.
+// Its buttons POST and follow { url }; one with newTab opens it in a new tab, opened now, while the click still counts
+// as the person's (a tab opened after the answer comes back would be blocked as a popup).
+function boxButton(x, el, err) {
+  el.onclick = function () {
+    var tab = x.newTab ? window.open('', '_blank') : null;
+    el.disabled = true;
+    function failed(t) { if (tab) tab.close(); el.disabled = false; err.textContent = t || 'That didn\u2019t work. Try again.'; }
+    post(x.post).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.url) return failed(j.error);
+      if (tab) { tab.opener = null; tab.location.href = j.url; el.disabled = false; } else location.href = j.url;
+    }).catch(function () { failed(); });
+  };
+  return el;
+}
 function boxSection(x) {
   if (!x) return null;
   var sec = h('section', { cls: 'section', id: 'extbox' });
-  sec.appendChild(h('h2', { text: x.title }));
-  sec.appendChild(h('p', { cls: 'muted', text: x.text }));
-  if (!x.button) return sec;
-  var err = h('p', { cls: 'err' });
-  var b = h('button', { type: 'button', cls: x.button.primary ? 'primary' : '', text: x.button.label });
-  b.onclick = function () {
-    b.disabled = true;
-    post(x.button.post).then(function (r) { return r.json(); }).then(function (j) {
-      if (j.url) location.href = j.url; else { b.disabled = false; err.textContent = j.error || 'That didn\u2019t work. Try again.'; }
-    }).catch(function () { b.disabled = false; err.textContent = 'That didn\u2019t work. Try again.'; });
-  };
-  sec.appendChild(b); sec.appendChild(err);
+  if (x.heading) sec.appendChild(h('h2', { cls: 'sechead', text: x.heading }));
+  var body = h('div', { cls: 'card-body' });
+  body.appendChild(h('div', { cls: 'card-head' }, [h('div', { cls: 'label', text: x.title }), x.pill ? h('span', { cls: 'pill ' + (x.pill.tone || 'ok'), text: x.pill.text }) : null]));
+  var lines = (x.lines || []).concat(x.text ? [x.text] : []);
+  if (lines.length) body.appendChild(h('div', { cls: 'lines' }, lines.map(function (t) { return h('p', { cls: 'muted', text: t }); })));
+  var err = h('p', { cls: 'err', role: 'alert' });
+  function label(b) { return b.label + (b.newTab ? ' \u2197' : ''); }
+  if (x.button) body.appendChild(boxButton(x.button, h('button', { type: 'button', cls: x.button.primary === false ? 'button ghost wide' : 'button wide', text: label(x.button) }), err));
+  body.appendChild(err);
+  var art = h('article', { cls: 'card' + (x.highlight ? ' highlight' : ''), 'aria-label': x.title }, [body]);
+  if (x.actions && x.actions.length) {
+    var bar = h('div', { cls: 'actions' });
+    x.actions.forEach(function (a) { bar.appendChild(boxButton(a, h('button', { type: 'button', text: label(a) }), err)); });
+    art.appendChild(bar);
+  }
+  sec.appendChild(art);
   return sec;
 }
 
@@ -339,6 +372,8 @@ function notes(n, body) {
 }
 
 function loadDashboard() { return get('/pair/numbers').then(dashboard); }
+// back from another tab (a payment page, say): show what changed there now rather than at the next refresh
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && last && !busy && !view) loadDashboard().catch(function () {}); });
 function hold() { busy = true; clearTimeout(refreshTimer); }
 function release() { busy = false; loadDashboard(); }
 
@@ -430,8 +465,10 @@ function addButton() {
 // server again only every 30 seconds (or right after a disconnect), so it doesn't flash "Loading..." each time.
 var agentsSeen = null, agentsAt = 0, howOpen = false;
 function agentsSection() {
-  var sec = h('section', { cls: 'section', 'aria-labelledby': 'agentsh' }, [h('h2', { id: 'agentsh', text: 'Agents' })]);
+  var sec = h('section', { cls: 'section', 'aria-labelledby': 'agentsh' }, [h('h2', { cls: 'sechead', id: 'agentsh', text: 'Your agents' })]);
   var list = h('div', { cls: 'list' }, [h('p', { cls: 'muted', text: 'Loading...' })]);
+  var pill = h('span', { cls: 'pill busy', text: '...' });
+  var body = h('div', { cls: 'card-body' }, [h('div', { cls: 'card-head' }, [h('div', { cls: 'label', text: 'Connected apps' }), pill])]);
   var url = location.origin + '/mcp', cmd = 'claude mcp add --transport http whatsapp ' + url;
   var how = h('details', { cls: 'how-agent' }, [
     h('summary', { text: 'Connect another agent' }),
@@ -442,13 +479,16 @@ function agentsSection() {
     h('p', {}, [h('a', { href: '/connect', text: 'Steps for ChatGPT, Claude, Codex, Grok and others' })]),
   ]);
   how.open = howOpen; how.ontoggle = function () { howOpen = how.open; };
-  sec.appendChild(list); sec.appendChild(how);
+  body.appendChild(list); body.appendChild(how);
+  sec.appendChild(h('article', { cls: 'card' }, [body]));
   if (agentsSeen) fill(agentsSeen);
   if (!agentsSeen || Date.now() - agentsAt > 30000) get('/pair/agents').then(function (r) { agentsSeen = r; agentsAt = Date.now(); fill(r); }).catch(function () { if (!agentsSeen) list.textContent = ''; });
   return sec;
   function fill(r) {
     list.textContent = '';
-    if (!r.agents || !r.agents.length) {
+    var n = r.agents ? r.agents.length : 0;
+    pill.className = 'pill ' + (n ? 'ok' : 'warn'); pill.textContent = n ? n + ' connected' : 'None yet';
+    if (!n) {
       list.appendChild(h('p', { cls: 'muted', text: 'No agent is connected yet.' }));
       // An app that says it's connected but never shows up here was usually added somewhere that doesn't sign in.
       list.appendChild(h('p', { cls: 'muted' }, [
@@ -457,7 +497,7 @@ function agentsSection() {
       how.open = true; how.querySelector('summary').textContent = 'Connect an agent';
       return;
     }
-    var box = h('div', { cls: 'rows' });
+    var box = h('div', {});
     r.agents.forEach(function (a) {
       var row = h('div', { cls: 'agent' }, [h('span', {}, [h('span', { cls: 'aname', text: a.name }), h('span', { cls: 'muted', text: ' connected ' + new Date(a.since * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) })])]);
       var d = h('button', { type: 'button', cls: 'text', text: 'Disconnect' });

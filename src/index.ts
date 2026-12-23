@@ -137,7 +137,9 @@ const ownerHandler = {
           const card = s ? await s.cardInfo().catch(async () => ({ paired: await s.isPaired().catch(() => false) })) : { paired: false };
           out.push({ ...n, ...card });
         }
-        return json({ numbers: out, max: maxNumbers() });
+        // a deployment's card, read fresh like the numbers (a plan can change in another tab); never in the way
+        const box = ext().dashboardBox ? await ext().dashboardBox!(env, who).catch((e) => { console.error('dashboard box failed', e); return undefined; }) : undefined;
+        return json({ numbers: out, max: maxNumbers(), ...(box === undefined ? {} : { box }) });
       }
       if (path === '/pair/numbers' && request.method === 'POST') {
         const { label } = (await request.json().catch(() => ({}))) as { label?: string };

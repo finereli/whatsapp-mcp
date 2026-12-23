@@ -23,8 +23,28 @@ export interface ToolContext {
   text: (s: string) => { content: { type: 'text'; text: string }[] };
 }
 
-/** Something to show on the dashboard, under the numbers. The button POSTs to `post` with the page's token and expects { url }. */
-export interface DashboardBox { title: string; text: string; button?: { label: string; post: string; primary?: boolean } }
+/**
+ * A button on a deployment's dashboard card. It POSTs to `post` with the page's token and expects { url } back, then
+ * goes there: in a new tab with `newTab` (a page on another site, say, so the dashboard stays open to come back to).
+ */
+export interface DashboardButton { label: string; post: string; primary?: boolean; newTab?: boolean }
+
+/**
+ * A card of a deployment's own on the dashboard, after the numbers and before the agents, in the same look as theirs:
+ * an optional heading above it, a title with a status pill, a few lines, a big `button` in the body, and `actions`
+ * along the bottom. `text` is a single line, for older extensions.
+ */
+export interface DashboardBox {
+  heading?: string;
+  title: string;
+  pill?: { text: string; tone?: 'ok' | 'warn' | 'busy' };
+  text?: string;
+  lines?: string[];
+  /** Draws the eye: an accent edge, for something the person may want to act on. */
+  highlight?: boolean;
+  button?: DashboardButton;
+  actions?: DashboardButton[];
+}
 
 /** A product to suggest on the dashboard ("pairs well with"). */
 export interface Pair { name: string; url: string; line: string; linked?: string }
@@ -62,6 +82,8 @@ export interface Extension {
   track?(env: AuthEnv, kind: string, key: string): Promise<void>;
   /** For the dashboard: the email on file ('' for none), products to suggest, and a box of its own. */
   dashboard?(env: AuthEnv, who: Identity): Promise<{ email?: string; pairs?: Pair[]; box?: DashboardBox | null }>;
+  /** The box again, each time the dashboard refreshes (after the numbers are read), so it never shows a stale state. */
+  dashboardBox?(env: AuthEnv, who: Identity): Promise<DashboardBox | null>;
 
   /** Extra MCP tools, registered on every connection. */
   tools?(server: McpServer, t: ToolContext): void;
