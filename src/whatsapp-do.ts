@@ -24,7 +24,7 @@ import { downloadMedia } from './media.js';
 import { MAX_AUDIO_BYTES, transcribe } from './transcribe.js';
 import { Vault } from './vault.js';
 import { VERSION_REFUSED, useLiveVersion, waVersion } from './wa-version.js';
-import { FAILURE_HINT, RETRY_MS, pullFailed, type PullFailure } from './pull-outcome.js';
+import { NO_BACKLOG_SIGNAL, RETRY_MS, failureHint, pullFailed, type PullFailure } from './pull-outcome.js';
 import type { AccountRecord } from './vault.js';
 import type { Env } from './index.js';
 
@@ -40,6 +40,10 @@ const PULL_MAX_MS = 3 * 60_000;
 const CAUGHT_UP_S = 60;
 /** After that, wait this long for the rest of the same burst, then end. */
 const CAUGHT_UP_GRACE_MS = 3_000;
+/** A pull that connected waits this long for WhatsApp's "backlog sent" signal, if nothing is arriving, before giving up. */
+const NO_SIGNAL_MS = 90_000;
+/** How long nothing must have arrived for the missing signal to count. */
+const NO_SIGNAL_QUIET_MS = 30_000;
 /** This many messages that wouldn't decrypt in one pull means the encryption sessions are broken: tell the agent. */
 const UNDECRYPTABLE_WARN = 10;
 /** Digits and WhatsApp ids out of a log line: pairing logs say what happened, never whose number. */
@@ -140,7 +144,8 @@ export class WhatsAppStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`UPDATE account SET v = ? WHERE k = 'record'`, JSON.stringify(record));
   }
 
-  timezone(): string { return this.meta('tz') ?? 'UTC'; }
+  /** TIMEZONE, when set, wins over the zone saved at sign-up, so a wrong first guess can be fixed without a new account. */
+  timezone(): string { return (this.env as { TIMEZONE?: string }).TIMEZONE || this.meta('tz') || 'UTC'; }
 
   // ---------- more than one WhatsApp number (kept on the account's main object) ----------
   // The list holds slots and labels only, in the clear: deleting an account has to find every number without a key,
@@ -458,9 +463,9 @@ export class WhatsAppStore extends DurableObject<Env> {
   async pullIfStale(maxAgeMs: number, waitMs?: number): Promise<SessionResult | null> {
     if (Date.now() - this.lastPull() < maxAgeMs) return null;
     const f = this.lastFailure();
-    if (f && !this.session && Date.now() - f.at < RETRY_MS) throw new Error(`${f.reason}. ${FAILURE_HINT}`);
+    if (f && !this.session && Date.now() - f.at < RETRY_MS) throw new Error(`${f.reason}. ${failureHint(f.reason)}`);
     const r = waitMs ? await this.pullFor(waitMs, waitMs) : await this.pullFor();
-    if (r.failed) throw new Error(`${r.reason}. ${FAILURE_HINT}`);
+    if (r.failed) throw new Error(`${r.reason}. ${failureHint(r.reason)}`);
     return r;
   }
 
@@ -625,6 +630,7 @@ export class WhatsAppStore extends DurableObject<Env> {
       let backlogDelivered = false;
       let restarts = 0;
       let opened = false;
+      let openedAt = 0;
       let triedLive = false;
       let caughtUpAt = 0;
       let backlogAt = 0;
@@ -658,7 +664,7 @@ export class WhatsAppStore extends DurableObject<Env> {
         this.phase = 'idle';
         this.qr = null;
         this.pairingCode = null;
-        const failed = pullFailed(reason, opened);
+        const failed = pullFailed(reason, opened, backlogDelivered);
         if (this.auth.isPaired() && reason !== 'logged_out') {
           if (failed) this.setMeta('pull_failed', JSON.stringify({ reason, at: Date.now() } satisfies PullFailure));
           else {
@@ -713,6 +719,7 @@ export class WhatsAppStore extends DurableObject<Env> {
                 this.qr = null;
                 this.phase = 'syncing';
                 opened = true;
+                if (!openedAt) openedAt = Date.now();
                 this.note('open');
                 // group names only come from an explicit fetch
                 sock.groupFetchAllParticipating()
@@ -789,6 +796,8 @@ export class WhatsAppStore extends DurableObject<Env> {
         // a first link waits for WhatsApp's own "100%"; a plain pull just waits for quiet
         const historyDone = !opts.pairing || this.historyProgress === 100;
         if (backlogDelivered && historyDone && now - lastActivity > opts.idleMs) return void finish('idle');
+        // connected, but WhatsApp never says the backlog is sent and nothing arrives: the link has stopped receiving
+        if (!opts.pairing && openedAt && !backlogDelivered && now - openedAt > NO_SIGNAL_MS && now - lastActivity > NO_SIGNAL_QUIET_MS) return void finish(NO_BACKLOG_SIGNAL);
         // a busy number never goes quiet for idleMs, so a pull would run to maxMs for a trickle of live messages
         if (!opts.pairing && backlogDelivered && caughtUpAt && now - Math.max(caughtUpAt, backlogAt) > CAUGHT_UP_GRACE_MS) void finish('caught_up');
       }, 1000);

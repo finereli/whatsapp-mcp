@@ -9,7 +9,7 @@ import { LINK_MAX_BYTES } from './whatsapp-do.js';
 import { mintMediaLink, unlockedNumber, unlockedStub } from './auth.js';
 import { addNumber, removeNumber } from './numbers.js';
 import { toJid } from './phone.js';
-import { FAILURE_HINT } from './pull-outcome.js';
+import { failureHint } from './pull-outcome.js';
 
 const STALE_MS = 10 * 60_000;
 /** How long whats_new waits for WhatsApp before answering with what has arrived (other reads wait 20 seconds). */
@@ -442,7 +442,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       const plan = ext().statusLine?.(i) ?? '';
       if (!i.paired) return text(`Not linked. The owner needs to scan a QR code at ${origin}/setup.${i.messages ? ` The ${i.messages} messages already stored are kept.` : ''}`);
       const last = i.lastPull ? when(Math.floor(i.lastPull / 1000)) : 'never';
-      const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${FAILURE_HINT}` : '';
+      const failure = i.failure ? ` The last attempt, ${when(Math.floor(i.failure.at / 1000))}, failed (${i.failure.reason}). ${failureHint(i.failure.reason)}` : '';
       const unnamed = i.unnamed ? ` ${i.unnamed} chats are known only by phone number (see unnamed_chats).` : '';
       const broken = i.undecryptable ? ` ${UNDECRYPTABLE(i.undecryptable.n)}` : '';
       const full = i.full ? ` ${i.fullReason ?? 'This number has stopped adding new messages.'}` : '';
@@ -475,7 +475,7 @@ function buildServer(wa: DurableObjectStub<WhatsAppStore>, env: Env, origin: str
       if (!(await wa.isPaired())) return text(`WhatsApp is not linked yet. Open ${origin}/setup to scan the QR code.`);
       const r = await wa.pullFor();
       const c = await wa.counts();
-      if (r.failed) return { ...text(`Sync failed (${r.reason}). ${FAILURE_HINT} Store holds ${c.messages} messages across ${c.chats} chats.`), isError: true };
+      if (r.failed) return { ...text(`Sync failed (${r.reason}). ${failureHint(r.reason)} Store holds ${c.messages} messages across ${c.chats} chats.`), isError: true };
       if (r.running) return text(`${RUNNING_NOTE(r.added)} Store now holds ${c.messages} messages across ${c.chats} chats.`);
       return text(`Pulled ${r.added} new messages in ${(r.ms / 1000).toFixed(1)}s (${r.reason}). Store now holds ${c.messages} messages across ${c.chats} chats.`);
     },

@@ -50,11 +50,46 @@ export async function decryptMedia(file: Uint8Array, mediaKey: Uint8Array, kind:
 }
 
 /** Fetch and decrypt. `expired` means WhatsApp no longer has the file, and asking the phone to upload it again may help. */
+/**
+ * Where to download from, only if it is WhatsApp's: the path and url come from the message, so a crafted one could
+ * otherwise point this Worker at any address ("@evil.example/x" after the host, or a url elsewhere). Baileys checks the
+ * same. From EngDawood/whatsapp-mcp.
+ */
+export function mediaUrl(ref: Pick<MediaRef, 'path' | 'url'>): URL | null {
+  let url: URL;
+  try {
+    if (ref.path) {
+      if (!ref.path.startsWith('/') || ref.path.startsWith('//')) return null;
+      url = new URL(`${CDN}${ref.path}`);
+    } else if (ref.url) url = new URL(ref.url);
+    else return null;
+  } catch {
+    return null;
+  }
+  return url.protocol === 'https:' && !url.username && !url.password && isWhatsAppHost(url.hostname) ? url : null;
+}
+const isWhatsAppHost = (host: string) => host === 'whatsapp.net' || host.endsWith('.whatsapp.net');
+const MAX_REDIRECTS = 3;
+
+/** GET, following redirects only while they stay on WhatsApp's hosts. */
+async function fetchFromWhatsApp(url: URL): Promise<Response | null> {
+  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    const res = await fetch(url, { headers: { Origin: 'https://web.whatsapp.com' }, redirect: 'manual' });
+    if (res.status < 300 || res.status >= 400) return res;
+    const next = mediaUrl({ url: new URL(res.headers.get('location') ?? '', url).href });
+    if (!next) return null;
+    url = next;
+  }
+  return null;
+}
+
 export async function downloadMedia(ref: MediaRef, maxBytes: number): Promise<Download> {
   if (ref.len && ref.len > maxBytes) return { ok: false, expired: false, error: `the file is ${mb(ref.len)}, over the ${mb(maxBytes)} limit` };
-  const url = ref.path ? `${CDN}${ref.path}` : ref.url;
-  if (!url) return { ok: false, expired: true, error: 'no download location is stored' };
-  const res = await fetch(url, { headers: { Origin: 'https://web.whatsapp.com' } });
+  if (!ref.path && !ref.url) return { ok: false, expired: true, error: 'no download location is stored' };
+  const url = mediaUrl(ref);
+  if (!url) return { ok: false, expired: false, error: "the message points somewhere other than WhatsApp's file servers, so it was not fetched" };
+  const res = await fetchFromWhatsApp(url);
+  if (!res) return { ok: false, expired: false, error: "the download was redirected away from WhatsApp's file servers, so it was stopped" };
   // WhatsApp's file links stop working after a while: 403 (an expired signed link), 404 or 410 all mean ask the phone
   if (res.status === 403 || res.status === 404 || res.status === 410) return { ok: false, expired: true, error: `WhatsApp's copy has expired (${res.status})` };
   if (!res.ok) return { ok: false, expired: false, error: `the download failed (${res.status})` };

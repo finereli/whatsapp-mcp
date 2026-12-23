@@ -2,10 +2,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { initSchema, isLegacy, matches, migrateLegacy, parseQuery, Store } from '../src/store.ts';
 import { sqliteAuthState } from '../src/auth-state.ts';
-import { decryptMedia, downloadMedia } from '../src/media.ts';
+import { decryptMedia, downloadMedia, mediaUrl } from '../src/media.ts';
 import { WriteTally, countingSql, keyType } from '../src/write-tally.ts';
 import { mintMediaLink, readMediaLink, readSession } from '../src/auth.ts';
-import { pullFailed } from '../src/pull-outcome.ts';
+import { NO_BACKLOG_SIGNAL, failureHint, pullFailed } from '../src/pull-outcome.ts';
 import { decide } from '../src/canary-state.ts';
 import { createAccount, KDF_ITERATIONS, KEY_STRETCH, newToken, PBKDF2_PASS, openAccount, rewrap, tokenId, unwrapForToken, Vault, wrapForToken } from '../src/vault.ts';
 
@@ -33,9 +33,17 @@ const throws = (f: () => unknown) => { try { f(); return false; } catch { return
 
 // ---------- pull outcome and the hourly check ----------
 
+// a crafted message must not point the Worker anywhere but WhatsApp's file servers
+check('a direct path goes to mmg.whatsapp.net', mediaUrl({ path: '/v/t62.7119-24/1.enc?ccb=11' })?.hostname === 'mmg.whatsapp.net');
+check('a path that changes the host is refused', mediaUrl({ path: '@evil.example/x' }) === null && mediaUrl({ path: '.evil.example/x' }) === null && mediaUrl({ path: '//evil.example/x' }) === null);
+check('a url on a WhatsApp host is fine', mediaUrl({ url: 'https://mmg.whatsapp.net/d/f/abc.enc' })?.hostname === 'mmg.whatsapp.net');
+check('a url elsewhere, or not https, is refused', mediaUrl({ url: 'https://evil.example/x' }) === null && mediaUrl({ url: 'https://whatsapp.net.evil.example/x' }) === null
+  && mediaUrl({ url: 'http://mmg.whatsapp.net/x' }) === null && mediaUrl({ url: 'https://u:p@mmg.whatsapp.net/x' }) === null && mediaUrl({}) === null);
 check('a refused connection is a failed pull', pullFailed('closed_405', false) && pullFailed('error', false));
 check('never connecting is a failed pull', pullFailed('max_time', false));
 check('a long pull that did connect is not', !pullFailed('max_time', true) && !pullFailed('idle', true));
+check('a pull that ran out of time before WhatsApp said the backlog was sent is failed', pullFailed('max_time', true, false) && !pullFailed('max_time', true, true));
+check('a link that connects but receives nothing is failed, and the hint says to relink', pullFailed(NO_BACKLOG_SIGNAL, true) && /relink/.test(failureHint(NO_BACKLOG_SIGNAL)) && /will not help/.test(failureHint('closed_405')));
 const H = 3_600_000;
 check('first run, healthy: no email', decide(null, 'ok', H).alert === null);
 const down = decide(null, 'down', H);
@@ -748,6 +756,10 @@ for (const [i, cc, want] of cases) check(`toJid(${JSON.stringify(i)}, ${cc})`, t
     const r: any = await downloadMedia({ url: 'https://mmg.whatsapp.net/x', key: Buffer.alloc(32).toString('base64'), k: 'image' } as any, 1e6).catch((e) => ({ threw: String(e) }));
     check(`download ${status} ${status === 500 ? 'is a plain failure' : 'counts as expired'}`, status === 500 ? !r.expired : r.expired === true, r);
   }
+  const asked: string[] = [];
+  globalThis.fetch = (async (u: URL) => { asked.push(new URL(u).hostname); return new Response('', { status: 302, headers: { location: 'https://evil.example/x' } }); }) as any;
+  const away: any = await downloadMedia({ url: 'https://mmg.whatsapp.net/x', key: Buffer.alloc(32).toString('base64'), k: 'image' } as any, 1e6);
+  check('a redirect off WhatsApp\'s servers is not followed', !away.ok && asked.join() === 'mmg.whatsapp.net', { away, asked });
   globalThis.fetch = real;
 }
 

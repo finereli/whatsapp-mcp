@@ -323,7 +323,7 @@ These all cost real time to find. Read them before touching the Baileys parts.
 | `ALERT_EMAIL`, `ALERT_TO`, `ALERT_FROM` | send_email binding and vars, optional | Where the hourly check emails you when WhatsApp stops letting the server in. |
 | `CONTACT_X` | var, optional | Your X handle, shown where people are told to get in touch. |
 | `OPERATOR_NAME` | var, optional | Shown on the privacy page and terms as who runs this server. |
-| `TIMEZONE` | var, optional | IANA zone for timestamps. Otherwise it's the zone of the browser you first signed in from. |
+| `TIMEZONE` | var, optional | IANA zone for timestamps. Otherwise it's the zone of the browser you first signed in from. Setting it later changes it. |
 | `DEFAULT_COUNTRY_CODE` | var, optional | Country code (digits, no plus), used when your agent saves a number written without one, e.g. `972`. |
 | `PIN` | secret, optional | 32+ random characters. Enables the `/debug` routes via an `x-pin` header (or `x-debug-token`, for a proxy that injects credentials). Leave it unset to leave them off. |
 | `OAUTH_KV` | binding | Token store for the OAuth provider and pending sign-ins. |
@@ -366,6 +366,7 @@ To test the pairing UI states without a phone, serve the page with a mocked `/pa
 - Nothing changes a password yet (see "Adapting it").
 - Wrong-password lockouts are per account, so someone who knows the owner's setup could lock the owner out of signing in for up to an hour. Agents that are already connected keep working.
 - Search is fast for rare words and slower for common ones, which match in most blocks anyway. A one-letter prefix search (`a*`) reads nearly everything.
+- In Arabic and Hebrew, search finds a word with "the", "and", "in" and the like written onto its front. In Hebrew it works one way: בית finds בבית, but בבית doesn't find בית, because those letters can also be a word's own.
 - Edits and deletes are applied when they arrive as protocol messages. That path hasn't been tested against real ones.
 - It's only been exercised against one real account.
 
