@@ -15,7 +15,8 @@
  * can only cause an extra block to be read, never a missed match.
  *
  * Matching is by whole word (see parseQuery), so the filter holds words, plus each word's first 1-4 letters
- * for `word*` prefix searches. A block covers its chat from its `start` up to the next block's start, so
+ * for `word*` prefix searches. In Arabic and Hebrew, small words like "the", "and" and "in" are written onto the
+ * front of the next word, so the filter also holds each such word without them (see forms). A block covers its chat from its `start` up to the next block's start, so
  * history arriving out of order still has exactly one block to go in.
  */
 import type { Vault } from './vault.js';
@@ -26,15 +27,72 @@ export const BITS = 16_384;    // 2 KB per block
 export const K = 4;            // bits per word
 const PREFIX = 4;              // longest prefix stored for word* searches
 
-export const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+/** Bumped whenever what goes into the filters changes, so a store indexed the old way is rebuilt on its next search. */
+const INDEX_VERSION = '2';
+
+/**
+ * Text as search compares it: accents, vowel marks and Hebrew niqqud dropped (NFKD also turns أ إ آ into ا, ؤ into
+ * و and ئ into ي), lower case, and the Arabic spellings people use interchangeably made one: no tatweel (مـرحبا),
+ * ى and Persian ی as ي, ک as ك, ة as ه, and Arabic-Indic digits as 0-9. From EngDawood/whatsapp-mcp.
+ */
+export const fold = (s: string) =>
+  s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/\u0640/g, '')
+    .replace(/[\u0649\u06CC]/g, '\u064A')
+    .replace(/\u06A9/g, '\u0643')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
 export const words = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/** What goes in a block's filter for one message: each word, and its first 1-4 letters. */
+const ARABIC = /^[\u0621-\u064A]/;
+const HEBREW = /^[\u05D0-\u05EA]/;
+/** `prefix` off the front of `w`, if what is left is still a word of 3 letters or more. */
+const off = (w: string, prefix: string) => (w.startsWith(prefix) && w.length - prefix.length >= 3 ? w.slice(prefix.length) : null);
+
+/**
+ * An Arabic word without the prefixes written onto it: ال (the), بال or كال (with/like the), or لل (for the),
+ * each optionally after و or ف (and). وبالطلب, الطلب, للطلب and طلب all come out as طلب. و/ف alone stays on,
+ * since so many words start with those letters (فاتورة, وزير). Other words come back unchanged.
+ */
+export function arabicCore(w: string): string {
+  if (!ARABIC.test(w)) return w;
+  const rest = off(w, '\u0648') ?? off(w, '\u0641');                                                    // و ف
+  const t = rest && /^(\u0627\u0644|\u0628\u0627\u0644|\u0643\u0627\u0644|\u0644\u0644)/.test(rest) ? rest : w; // ال بال كال لل
+  return off(t, '\u0644\u0644') ?? off(t, '\u0628\u0627\u0644') ?? off(t, '\u0643\u0627\u0644') ?? off(t, '\u0627\u0644') ?? t;
+}
+
+/**
+ * Hebrew writes ו (and), ש (that), ב כ ל מ (in, like, to, from) and ה (the) onto the front of a word, in that
+ * order: ובבית, שהבית, מהבית. Each way of taking them off that leaves 3 letters or more: ובבית gives בבית and בית.
+ * Hebrew can't tell these letters from a word's own first letters (בית itself starts with ב), so a search for
+ * the bare word finds it with or without them, but not the other way round: מלון doesn't find לון.
+ */
+function hebrewCuts(w: string): string[] {
+  const m = /^\u05D5?\u05E9?[\u05D1\u05DB\u05DC\u05DE]?\u05D4?/.exec(w)![0];                         // ו ש בכלמ ה
+  const out: string[] = [];
+  for (let i = 1; i <= m.length; i++) if (w.length - i >= 3) out.push(w.slice(i));
+  return out;
+}
+
+/** A word as written, and the bare words it can be read as once those prefixes are off. */
+export function forms(w: string): string[] {
+  if (ARABIC.test(w)) { const c = arabicCore(w); return c === w ? [w] : [w, c]; }
+  if (HEBREW.test(w)) return [w, ...hebrewCuts(w)];
+  return [w];
+}
+
+/** A word in a query as search looks for it: an Arabic one bare (الطلب finds طلب), anything else as typed. */
+export const queryWord = (q: string) => arabicCore(q);
+
+/** What goes in a block's filter for one message: each form of each word, and its first 1-4 letters. */
 export function entriesOf(text: string): Set<string> {
   const out = new Set<string>();
   for (const w of words(text)) {
-    out.add('w:' + w);
-    for (let l = 1; l <= Math.min(PREFIX, w.length); l++) out.add('p:' + w.slice(0, l));
+    for (const f of forms(w)) {
+      out.add('w:' + f);
+      for (let l = 1; l <= Math.min(PREFIX, f.length); l++) out.add('p:' + f.slice(0, l));
+    }
   }
   return out;
 }
@@ -42,7 +100,7 @@ export function entriesOf(text: string): Set<string> {
 /** What a block must hold for a query to match anything in it: every word of every term. */
 export function needsOf(terms: { tokens: string[]; prefix: boolean }[]): string[] {
   const out: string[] = [];
-  for (const t of terms) t.tokens.forEach((tok, j) => out.push(j === t.tokens.length - 1 && t.prefix ? 'p:' + tok.slice(0, PREFIX) : 'w:' + tok));
+  for (const t of terms) t.tokens.forEach((tok, j) => out.push(j === t.tokens.length - 1 && t.prefix ? 'p:' + queryWord(tok).slice(0, PREFIX) : 'w:' + queryWord(tok)));
   return out;
 }
 
@@ -64,7 +122,7 @@ export class SearchIndex {
 
   /** Built yet? A store from before the index has none until its first search builds it. */
   ready(): boolean {
-    this.isReady ??= this.sql.exec<{ v: string }>(`SELECT v FROM meta WHERE k = 'search_index'`).toArray()[0]?.v === '1';
+    this.isReady ??= this.sql.exec<{ v: string }>(`SELECT v FROM meta WHERE k = 'search_index'`).toArray()[0]?.v === INDEX_VERSION;
     return this.isReady;
   }
 
@@ -178,7 +236,7 @@ export class SearchIndex {
     for (const { chat } of chats) {
       this.cut(chat, this.sql.exec<{ ts: number; data: ArrayBuffer }>(`SELECT ts, data FROM messages WHERE chat = ? ORDER BY ts`, chat).toArray(), null);
     }
-    this.sql.exec(`INSERT OR REPLACE INTO meta (k, v) VALUES ('search_index', '1')`);
+    this.sql.exec(`INSERT OR REPLACE INTO meta (k, v) VALUES ('search_index', ?)`, INDEX_VERSION);
     this.reset();
   }
 

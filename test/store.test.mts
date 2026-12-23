@@ -233,6 +233,40 @@ check('it stops as soon as every query is full', early.scanned < total && early.
 check('a query of only punctuation matches nothing', store.search({ queries: ['!!!'], limit: 5 }).hits[0].length === 0);
 check('query parsing', JSON.stringify(parseQuery('a "b c" d*')) === JSON.stringify([{ tokens: ['a'], prefix: false }, { tokens: ['b', 'c'], prefix: false }, { tokens: ['d'], prefix: true }]));
 
+// Arabic and Hebrew write "the", "and", "in" onto the front of a word: a search for the bare word finds those too
+{
+  const { sql: lsql, db: ldb } = makeSql();
+  initSchema(lsql);
+  const ls = new Store(lsql, (fn) => fn(), vault);
+  ls.ingestMessages([
+    M('a1', GILAD, 2001, 'وصل الطلب أمس'),            // the order arrived yesterday
+    M('a2', GILAD, 2002, 'سأتصل بخصوص وبالطلب لاحقا'),
+    M('a3', GILAD, 2003, 'شكرا على الفاتورة'),          // thanks for the invoice
+    M('a4', GILAD, 2004, 'مـرحبا يا صديقي'),            // hello, with tatweel
+    M('h1', STRANGER2, 2005, 'אני בבית עכשיו'),          // I'm at home now
+    M('h2', STRANGER2, 2006, 'יצאתי מהבית מוקדם'),       // I left the house early
+    M('h3', STRANGER2, 2007, 'ושהבית יהיה נקי'),
+    M('h4', STRANGER2, 2008, 'הבית שלנו'),
+    M('h5', STRANGER2, 2009, 'שלום וברכה'),
+    M('h6', STRANGER2, 2010, 'במלון ליד הים'),           // at the hotel by the sea
+  ]);
+  const ids = (q: string) => ls.search({ queries: [q], limit: 20 }).hits[0].map((h) => h.id).sort().join();
+  check('Arabic: the bare word finds it with ال, و and بال', ids('طلب') === 'a1,a2', ids('طلب'));
+  check('Arabic: a word typed with ال finds it without', ids('الطلب') === 'a1,a2');
+  check('Arabic: ة and ه are one, and so are words with tatweel', ids('فاتوره') === 'a3' && ids('مرحبا') === 'a4');
+  check('Arabic: a word that only starts with و is not cut', ids('صل') === '');
+  check('Hebrew: the bare word finds it with ב, מה, ושה and ה', ids('בית') === 'h1,h2,h3,h4', ids('בית'));
+  check('Hebrew: a prefixed word finds itself and longer forms, not the bare word', ids('בבית') === 'h1' && ids('הבית') === 'h2,h3,h4', [ids('בבית'), ids('הבית')]);
+  check('Hebrew: what is left after a cut is at least 3 letters', ids('ים') === '');
+  check('Hebrew: a cut word is found by its start too', ids('מלו*') === 'h6', ids('מלו*'));
+  check('Hebrew: a phrase matches across prefixes', ids('"בית מוקדם"') === 'h2');
+
+  // a store indexed before this change rebuilds its index on the next search
+  ldb.prepare(`UPDATE meta SET v = '1' WHERE k = 'search_index'`).run();
+  const old = new Store(lsql, (fn) => fn(), vault);
+  check('an index built the old way is rebuilt', old.search({ queries: ['בית'], limit: 20 }).hits[0].length === 4 && ldb.prepare(`SELECT v FROM meta WHERE k = 'search_index'`).get()?.v === '2');
+}
+
 // ---------- nothing readable at rest ----------
 
 const allBytes = () => {
